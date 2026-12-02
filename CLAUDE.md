@@ -35,8 +35,8 @@ the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
 page 5's session grouping and confirm gate, page 5's remote tasks (wire cut, merge, read-only gates), page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
-the layout presets, page 3 views and settings file, the `?` help overlay
-and the changelog-matches-VERSION check) and the Debian package build:
+the layout presets, page 3 views and settings file, the `?` help overlay,
+the Grafana dashboard and the changelog-matches-VERSION check) and the Debian package build:
 `python3 -m unittest discover -s deploy` and
 `python3 -m unittest discover -s tests` (the second needs psutil installed). Packaging is setuptools via
 `pyproject.toml`; the pip entry point is `spark-smi = spark_smi.__main__:main`.
@@ -272,6 +272,12 @@ spark_smi/
                   ONLY module allowed to `import curses`.
   __main__.py     from .app import main; main() — the runpy hack is gone.
 ```
+`deploy/grafana/build_dashboard.py` writes `spark-smi-grafana.json`, the
+Grafana dashboard for metrics.py's series (#24); edit the script, never the
+JSON, and rerun it. `tests/test_grafana.py` fails when the two disagree, when
+a query names a metric metrics.py does not export, or when a family has no
+panel. The release attaches the JSON to the GitHub release.
+
 Remembered choices live in `settings.json` under `$XDG_CONFIG_HOME/spark-smi`
 (app.py `read_settings`/`settings_problems`/`save_settings`): graphs,
 history, preset, view and an optional hand-written "dials" list. A file

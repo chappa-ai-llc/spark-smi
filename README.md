@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.10.1-blue)
+![Version](https://img.shields.io/badge/version-5.11.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.1/spark-smi_5.10.1_all.deb
-sudo apt install ./spark-smi_5.10.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.11.0/spark-smi_5.11.0_all.deb
+sudo apt install ./spark-smi_5.11.0_all.deb
 spark-smi -l
 ```
 
@@ -850,6 +850,79 @@ scrape_configs:
       - targets: ["node-1:8817", "node-2:8817"]
 ```
 
+Grafana Alloy (also the route to Grafana Cloud) scrapes it the same way:
+
+```alloy
+prometheus.scrape "spark_smi" {
+  targets           = [{"__address__" = "node-1:8817"}, {"__address__" = "node-2:8817"}]
+  bearer_token_file = "/etc/alloy/spark-smi-token"
+  scrape_interval   = "15s"
+  forward_to        = [prometheus.remote_write.default.receiver]
+}
+```
+
+#### Grafana dashboard
+
+Each release carries a ready-made dashboard,
+[`spark-smi-grafana.json`](https://github.com/chappa-ai-llc/spark-smi/releases/latest/download/spark-smi-grafana.json)
+(also in the repo at `deploy/grafana/`). It shows CPU per core type and per
+core, memory, each GPU (load, temperature, power against its limit, clocks,
+memory, fan, PCIe, throttle reasons), network per port, disks, every
+thermal sensor and the spbm power rails. Pick nodes and GPUs at the top. A
+panel whose sensor a node lacks stays empty.
+
+1. **Keep the agent running on each Spark.** Put the token where the
+   service can read it, then install a systemd unit (the `.deb` puts
+   `spark-smi` in `/usr/bin`):
+
+   ```bash
+   sudo install -d -m 700 /etc/spark-smi
+   sudo install -m 600 ~/.config/spark-smi/token /etc/spark-smi/token
+   sudo tee /etc/systemd/system/spark-smi.service >/dev/null <<'EOF'
+   [Unit]
+   Description=spark-smi agent (read-only samples and Prometheus metrics)
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   ExecStart=/usr/bin/spark-smi --serve
+   LoadCredential=token:/etc/spark-smi/token
+   Environment=SPARK_SMI_TOKEN_FILE=%d/token
+   DynamicUser=yes
+   NoNewPrivileges=yes
+   ProtectSystem=strict
+   ProtectHome=yes
+   PrivateTmp=yes
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now spark-smi
+   ```
+
+   The service runs as a throwaway user with no home and a read-only
+   system. It still reads the GPUs, since DGX OS leaves `/dev/nvidia*`
+   open to every user. Open TCP port 8817 to your Prometheus or Alloy host
+   only.
+2. **Scrape it.** Add the Prometheus or Alloy block above, with your
+   Sparks' names in `targets` and a copy of the same token in the
+   `credentials_file` or `bearer_token_file`. In Prometheus, Status →
+   Targets shows each Spark as `UP` once it works.
+3. **Import the dashboard.** In Grafana: **Dashboards** → **New** →
+   **Import** → **Upload dashboard JSON file**, and pick
+   `spark-smi-grafana.json`. Keep the name (`SPARK-SMI`) and the UID
+   (`spark-smi`), choose a folder, then **Import**.
+4. **Pick the data source.** At the top of the dashboard, set **Data
+   source** to the Prometheus that holds the scrapes. **Node** and **GPU**
+   start at `All`.
+
+Importing a newer release's file over the old one replaces it, because the
+UID stays the same. The dashboard also works with the node_exporter
+textfile route below, since it finds nodes by the `spark_smi_info` series.
+
 Without an agent, `spark-smi --metrics` prints one sample and exits, for
 node_exporter's textfile collector. Write to a temporary file and rename
 it, so node_exporter never reads half a file:
@@ -1145,8 +1218,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.1/spark-smi_5.10.1_all.deb
-sudo apt install ./spark-smi_5.10.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.11.0/spark-smi_5.11.0_all.deb
+sudo apt install ./spark-smi_5.11.0_all.deb
 spark-smi -l
 ```
 
@@ -1376,6 +1449,7 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 - [X] **Layout presets** — `L` presets (graphs, dials, dense), page 3 views (`v`) and pinned dials in the settings file (5.7)
 - [X] **REST API / Prometheus exporter** — the agent's JSON `/sample` and a Prometheus `/metrics`, behind the same token; `--metrics` for node_exporter's textfile collector (5.9)
 - [X] **CSV logging** — `--csv [FILE]` writes the metrics as one row per refresh, to a file or standard output (5.10)
+- [X] **Grafana dashboard** — `spark-smi-grafana.json` on every release: imports on any Grafana with a Prometheus data source (5.11)
 
 ---
 

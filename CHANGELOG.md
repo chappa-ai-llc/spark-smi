@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.11.0] — 2026-12-02
+
+### Added
+
+- **A ready-made Grafana dashboard.** Import `spark-smi-grafana.json` into
+  Grafana and the Prometheus metrics show as panels: CPU per core type and
+  per core, memory, each GPU (load, temperature, power against its limit,
+  clocks, memory, fan, PCIe, throttle reasons), network per port, disks,
+  thermal sensors and the spbm power rails. Pick nodes by their spark-smi
+  name and GPUs at the top; the data source is a picker too, so the file
+  imports on any Grafana without edits. Each GitHub release carries the
+  file. The README now walks from a systemd service on each Spark to a
+  Prometheus or Grafana Alloy scrape to the import. A test fails when the
+  dashboard queries a metric spark-smi does not export, or when a new
+  metric has no panel. (#24)
+
+**Config changes:** Nothing to do. To keep the agent running for
+Prometheus, the README's "Grafana dashboard" section gives an optional
+systemd unit.
+
 ## [5.10.1] — 2026-12-02
 
 ### Fixed
@@ -754,6 +774,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.11.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.11.0
 [5.10.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.1
 [5.10.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.0
 [5.9.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.9.0
