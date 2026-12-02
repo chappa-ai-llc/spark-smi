@@ -34,13 +34,16 @@ page 5's session grouping and confirm gate, page 5's remote tasks (wire cut, mer
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
 the layout presets, page 3 views and settings file, the `?` help overlay
-and the changelog-matches-VERSION check): `python3 -m unittest discover -s deploy` and
+and the changelog-matches-VERSION check) and the Debian package build:
+`python3 -m unittest discover -s deploy` and
 `python3 -m unittest discover -s tests` (the second needs psutil installed). Packaging is setuptools via
 `pyproject.toml`; the pip entry point is `spark-smi = spark_smi.__main__:main`.
 
 Note for anything user-facing: the DGX Spark's own Ubuntu 24.04 marks system
 Python externally managed (PEP 668), so a bare `pip install spark-smi` is
-REFUSED there. pipx or a venv is the documented path.
+REFUSED there. The release's Debian package (`sudo apt install
+./spark-smi_X.Y.Z_all.deb`, from `deploy/debpkg.py`) is the first documented
+path, then pipx or a venv.
 
 ## Releasing
 
@@ -49,8 +52,9 @@ A `vX.Y.Z` tag on `main` is the release: a release runner calls
 files named by `PYPI_TOKEN_FILE` and `GITHUB_TOKEN_FILE` (issue #6).
 
 1. Bump `VERSION` in `spark_smi/__init__.py` (and the fallback literals in
-   `app.py`, `pages.py` and `cluster.py`), `version` in `pyproject.toml` and
-   the README badge. Add `## [X.Y.Z]` and its link line to `CHANGELOG.md`.
+   `app.py`, `pages.py` and `cluster.py`), `version` in `pyproject.toml`,
+   the README badge and the README's `.deb` install lines (top and Install
+   section). Add `## [X.Y.Z]` and its link line to `CHANGELOG.md`.
    The script stops before the upload if any of these disagree with the tag.
 2. Merge to `main`, because the README's images load from `main`.
 3. Check it, tag it, push the tag:
@@ -61,9 +65,14 @@ files named by `PYPI_TOKEN_FILE` and `GITHUB_TOKEN_FILE` (issue #6).
    git push origin vX.Y.Z
    ```
 
-The run builds in a throwaway venv, checks the metadata, uploads over PyPI's
-upload API with the standard library, publishes the GitHub release, then
-confirms PyPI holds the same bytes. It does not use `twine`: the releaser's
+The run builds in a throwaway venv, checks the metadata, builds and checks
+the Debian package (`deploy/debpkg.py`: the wheel's code plus the
+hash-pinned nvidia-ml-py wheel's `pynvml.py`, ar/tar written with the
+standard library), uploads over PyPI's upload API with the standard
+library, publishes the GitHub release with the `.deb` attached and its
+SHA-256 in the notes, checks the digest GitHub reports for it, then confirms
+PyPI holds the same bytes. `--dry-run --deb-out DIR` keeps the package for
+a test on a Spark (`dpkg-deb -x` it there when there is no sudo). It does not use `twine`: the releaser's
 temp directory cannot execute files, so twine's native dependencies (`nh3`,
 `cryptography`) cannot load there. Keep the lock pure Python for the same
 reason. PyPI versions are immutable: after a failed run, fix it and tag a

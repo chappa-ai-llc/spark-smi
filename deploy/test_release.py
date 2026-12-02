@@ -31,12 +31,31 @@ CHANGELOG = """# Changelog
 """
 
 
-def make_source(root, init="1.2.0", toml="1.2.0", badge="1.2.0"):
+REQUIREMENTS = """nvidia-ml-py==13.615.71 \\
+    --hash=sha256:aaaa \\
+    --hash=sha256:bbbb
+    # via -r requirements.in
+psutil==7.2.2 \\
+    --hash=sha256:cccc
+"""
+
+
+def make_source(root, init="1.2.0", toml="1.2.0", badge="1.2.0", deb="1.2.0"):
     (root / "spark_smi").mkdir()
     (root / "spark_smi" / "__init__.py").write_text(f'VERSION = "{init}"\n')
     (root / "pyproject.toml").write_text(f'[project]\nversion = "{toml}"\n')
-    (root / "README.md").write_text(f"![V](https://x/badge/version-{badge}-blue)\n")
+    (root / "README.md").write_text(f"![V](https://x/badge/version-{badge}-blue)\n"
+                                    f"sudo apt install ./spark-smi_{deb}_all.deb\n")
     (root / "CHANGELOG.md").write_text(CHANGELOG)
+    (root / "requirements.txt").write_text(REQUIREMENTS)
+    (root / "LICENSE").write_text("MIT License\n\nCopyright (c) 2025 x\n")
+
+
+def make_nvml_wheel(dest):
+    with zipfile.ZipFile(dest / "nvidia_ml_py-13.615.71-py3-none-any.whl", "w") as z:
+        z.writestr("pynvml.py", "# BSD\n")
+        z.writestr("nvidia_ml_py-13.615.71.dist-info/METADATA",
+                   "Name: nvidia-ml-py\nVersion: 13.615.71\n")
 
 
 def metadata(version="1.2.0", extra="", ctype="text/markdown",
@@ -57,6 +76,7 @@ def make_dist(dist, version="1.2.0", wheel_version=None, meta=None):
     meta = meta if meta is not None else metadata(wv)
     with zipfile.ZipFile(dist / f"{stem}-py3-none-any.whl", "w") as z:
         z.writestr("spark_smi/__init__.py", f'VERSION = "{wv}"\n')
+        z.writestr("spark_smi/app.py", "def main():\n    return 0\n")
         z.writestr(f"{stem}.dist-info/METADATA", meta)
     with tarfile.open(dist / f"{stem}.tar.gz", "w:gz") as t:
         for name, data in ((f"{stem}/PKG-INFO", meta.encode()),
@@ -95,7 +115,8 @@ class Source(unittest.TestCase):
         self.assertIn("Thing", release.check_source(self.root, "1.2.0"))
 
     def test_each_disagreeing_literal_fails(self):
-        for kw in ({"init": "1.1.0"}, {"toml": "1.1.0"}, {"badge": "1.1.0"}):
+        for kw in ({"init": "1.1.0"}, {"toml": "1.1.0"}, {"badge": "1.1.0"},
+                   {"deb": "1.1.0"}):
             with self.subTest(kw), tempfile.TemporaryDirectory() as d:
                 make_source(Path(d), **kw)
                 with self.assertRaises(release.ReleaseError):
@@ -305,14 +326,40 @@ class GithubRelease(unittest.TestCase):
     def test_request_shape(self):
         resp = io.BytesIO(b'{"html_url": "https://g/r"}')
         with mock.patch("urllib.request.urlopen", return_value=resp) as m:
-            url = release.github_release("tok", "1.2.0", "notes", repo="o/r")
-        self.assertEqual(url, "https://g/r")
+            page = release.github_release("tok", "1.2.0", "notes", repo="o/r")
+        self.assertEqual(page["html_url"], "https://g/r")
         req = m.call_args[0][0]
         self.assertEqual(req.full_url, "https://api.github.com/repos/o/r/releases")
         self.assertEqual(req.get_header("Authorization"), "Bearer tok")
         self.assertEqual(json.loads(req.data), {
             "tag_name": "v1.2.0", "name": "SPARK-SMI 1.2.0",
             "body": "notes", "make_latest": "true"})
+
+
+class DebAsset(unittest.TestCase):
+    def test_upload_request_shape(self):
+        with tempfile.TemporaryDirectory() as d:
+            deb = Path(d) / "spark-smi_1.2.0_all.deb"
+            deb.write_bytes(b"!<arch>\n")
+            resp = io.BytesIO(b'{"browser_download_url": "https://g/d"}')
+            with mock.patch("urllib.request.urlopen", return_value=resp) as m:
+                got = release.upload_asset("tok", {"upload_url":
+                    "https://uploads.github.com/repos/o/r/releases/7/assets{?name,label}"}, deb)
+        self.assertEqual(got["browser_download_url"], "https://g/d")
+        req = m.call_args[0][0]
+        self.assertEqual(req.full_url, "https://uploads.github.com/repos/o/r/releases/7/"
+                                       "assets?name=spark-smi_1.2.0_all.deb")
+        self.assertEqual(req.get_header("Content-type"), "application/vnd.debian.binary-package")
+        self.assertEqual(req.data, b"!<arch>\n")
+
+    def test_verify_reads_githubs_digest_or_size(self):
+        good = hashlib.sha256(b"deb").hexdigest()
+        release.verify_asset({"digest": f"sha256:{good}", "size": 3, "state": "uploaded"}, good, 3)
+        release.verify_asset({"size": 3}, good, 3)          # an API without digest
+        for bad in ({"digest": "sha256:00", "size": 3}, {"size": 4},
+                    {"digest": f"sha256:{good}", "state": "starter"}):
+            with self.subTest(bad), self.assertRaises(release.ReleaseError):
+                release.verify_asset(bad, good, 3)
 
 
 class ReleaseOrder(unittest.TestCase):
@@ -337,7 +384,7 @@ class ReleaseOrder(unittest.TestCase):
                 release.release("1.2.0", dry_run=False)
             run.assert_not_called()
 
-    def real_run(self, verify=None):
+    def real_run(self, verify=None, asset_error=None):
         """A real run with no network or tools: returns the commands and calls."""
         calls, cmds, uploads = [], [], []
 
@@ -345,14 +392,23 @@ class ReleaseOrder(unittest.TestCase):
             cmds.append(([str(c) for c in cmd], env))
             if "build" in cmd:
                 make_dist(Path(cmd[cmd.index("--outdir") + 1]).absolute())
+            if "download" in cmd:
+                make_nvml_wheel(Path(cmd[cmd.index("--dest") + 1]))
 
         def fake_upload(token, path):
             calls.append("upload")
             uploads.append((token, Path(path).name))
 
-        def fake_page(*a):
+        def fake_page(token, version, body):
             calls.append("page")
-            return "https://g/r"
+            self.notes = body
+            return {"html_url": "https://g/r", "upload_url": "https://u/a{?name,label}"}
+
+        def fake_asset(token, page, path):
+            calls.append(f"asset {Path(path).name}")
+            if asset_error:
+                raise asset_error
+            return {"browser_download_url": "https://g/d"}
 
         def fake_verify(*a):
             calls.append("verify")
@@ -376,6 +432,9 @@ class ReleaseOrder(unittest.TestCase):
                 mock.patch.object(release, "pypi_upload", side_effect=fake_upload), \
                 mock.patch.object(release, "github_release", side_effect=fake_page), \
                 mock.patch.object(release, "verify_pypi", side_effect=fake_verify), \
+                mock.patch.object(release, "upload_asset", side_effect=fake_asset), \
+                mock.patch.object(release, "verify_asset"), \
+                mock.patch("shutil.which", return_value=None), \
                 mock.patch("shutil.copytree", side_effect=fake_copy):
             make_source(Path(d))
             try:
@@ -385,13 +444,35 @@ class ReleaseOrder(unittest.TestCase):
         self.uploads = uploads
         return calls, cmds
 
-    def test_upload_then_page_then_verify(self):
+    DEB = "asset spark-smi_1.2.0_all.deb"
+
+    def test_upload_then_page_then_deb_then_verify(self):
         calls, _ = self.real_run()
-        self.assertEqual(calls, ["upload", "upload", "page", "verify"])
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, "verify"])
+        self.assertIn("sudo apt install ./spark-smi_1.2.0_all.deb", self.notes)
+        self.assertRegex(self.notes, r"SHA-256 `[0-9a-f]{64}`")
 
     def test_page_is_made_even_when_verify_fails(self):
         calls, _ = self.real_run(verify=release.ReleaseError("bad"))
-        self.assertEqual(calls, ["upload", "upload", "page", "verify", "failed: bad"])
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, "verify", "failed: bad"])
+
+    def test_failed_deb_upload_still_verifies_pypi_then_fails(self):
+        calls, _ = self.real_run(asset_error=release.ReleaseError("asset"))
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, "verify", "failed: asset"])
+
+    def test_nvml_wheel_is_fetched_by_hash(self):
+        _, cmds = self.real_run()
+        dl = [c for c, _ in cmds if "download" in c][0]
+        self.assertIn("--require-hashes", dl)
+        self.assertEqual(Path(dl[dl.index("-r") + 1]).name, "nvml-requirements.txt")
+
+    def test_nvml_requirement_takes_only_its_block(self):
+        got = release.nvml_requirement(REQUIREMENTS)
+        self.assertTrue(got.startswith("nvidia-ml-py==13.615.71"))
+        self.assertIn("sha256:bbbb", got)
+        self.assertNotIn("psutil", got)
+        with self.assertRaises(release.ReleaseError):
+            release.nvml_requirement("nvidia-ml-py==1.0\n")
 
     def test_only_the_upload_sees_the_pypi_token(self):
         _, cmds = self.real_run()

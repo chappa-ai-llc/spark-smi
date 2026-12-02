@@ -8,6 +8,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [5.7.1] — 2026-12-02
 
+### Added
+
+- **A Debian package for DGX OS, Ubuntu and Debian.** A fresh DGX Spark
+  refuses `pip install spark-smi` (its Python is "externally managed"), and
+  `--break-system-packages` leaves the command in `~/.local/bin`, off the
+  `PATH` until the next login. Each release now also attaches
+  `spark-smi_<version>_all.deb`: `sudo apt install ./spark-smi_5.7.1_all.deb`
+  puts `spark-smi` in `/usr/bin` for every user, uses the system's
+  `python3-psutil`, and needs no pip. Its SHA-256 is in the release notes.
+  Built by `deploy/debpkg.py` from the same wheel that goes to PyPI.
+- The README opens with the install command for a DGX Spark.
+
 ### Fixed
 
 - **The `?` help no longer cuts off on a small terminal.** On 80×24 it

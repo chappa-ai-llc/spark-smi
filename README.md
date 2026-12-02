@@ -10,6 +10,16 @@
 ![PyPI](https://img.shields.io/pypi/v/spark-smi)
 ![Downloads](https://img.shields.io/pypi/dm/spark-smi)
 
+**Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
+
+```bash
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.7.1/spark-smi_5.7.1_all.deb
+sudo apt install ./spark-smi_5.7.1_all.deb
+spark-smi -l
+```
+
+Other ways (pipx, venv, from source) are under [Install](#install).
+
 ---
 
 ## Demo
@@ -1017,7 +1027,8 @@ passwordless SSH between nodes (cluster/fabric modes).
 > marked *externally managed* ([PEP 668][pep668]), so a bare
 > `pip install spark-smi` is refused with
 > `error: externally-managed-environment`. That's the OS protecting itself,
-> not a problem with this package. Use `pipx` or a venv below.
+> not a problem with this package. Use the Debian package, `pipx` or a venv
+> below.
 
 [pep668]: https://peps.python.org/pep-0668/
 
@@ -1030,13 +1041,35 @@ pip install -U spark-smi --break-system-packages
 It works, and it's a reasonable choice on a machine you fully control. It
 also does what it says — the package lands in the system Python that `apt`
 manages, so a future `apt` upgrade of `python3-psutil` and this install can
-disagree about who owns that package. Nothing here needs system-wide
-installation, so `pipx` gets you the same `spark-smi` command with none of
-that exposure. If you've already used the flag and something later conflicts,
-`pip uninstall spark-smi --break-system-packages` followed by
-`pipx install spark-smi` is the clean way back.
+disagree about who owns that package. On a fresh account the command also
+lands in `~/.local/bin`, which is not on `PATH` until you log in again;
+until then run it as `~/.local/bin/spark-smi -l`. The Debian package or
+`pipx` gets you the same `spark-smi` command with none of that. If you've
+already used the flag, `pip uninstall spark-smi nvidia-ml-py
+--break-system-packages` is the clean way back.
 
-### pipx — recommended
+### Debian package — DGX Spark, Ubuntu, Debian
+
+Each release attaches `spark-smi_<version>_all.deb` to its
+[GitHub release](https://github.com/chappa-ai-llc/spark-smi/releases).
+It needs no pip and works for every user on the machine:
+
+```bash
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.7.1/spark-smi_5.7.1_all.deb
+sudo apt install ./spark-smi_5.7.1_all.deb
+spark-smi -l
+```
+
+`apt` installs `python3-psutil` from the distribution if it is missing.
+The package carries its own copy of `nvidia-ml-py` (one Python file, the
+same pinned version as `requirements.txt`). The SHA-256 of each `.deb` is in its
+release notes. `apt` may print a note that the download ran "unsandboxed as
+root": that only means the file sits in your home folder, and it is harmless.
+
+To upgrade, install the newer `.deb` the same way. To remove it:
+`sudo apt remove spark-smi`.
+
+### pipx
 
 Installs into its own isolated environment and puts `spark-smi` on your
 `PATH`, without touching system packages:
@@ -1090,6 +1123,7 @@ newest versions instead.
 ### Upgrading
 
 ```bash
+sudo apt install ./spark-smi_<new version>_all.deb   # Debian package
 pipx upgrade spark-smi                      # pipx
 ~/.venvs/spark-smi/bin/pip install -U spark-smi   # venv
 ```

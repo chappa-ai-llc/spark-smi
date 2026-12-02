@@ -7,6 +7,11 @@ a failure after it needs a new version, never a re-tag.
 
     deploy/release.py VERSION             the real release
     deploy/release.py VERSION --dry-run   everything up to the upload
+    deploy/release.py VERSION --dry-run --deb-out DIR   and keep the .deb
+
+Besides the wheel and sdist for PyPI, each release attaches a Debian
+package to its GitHub release (deploy/debpkg.py): spark-smi_X.Y.Z_all.deb,
+built from the same wheel, for systems whose Python refuses pip (PEP 668).
 
 Needs PYPI_TOKEN_FILE and GITHUB_TOKEN_FILE, each the path of a file holding
 one token. Standard library only. The build tools (build, setuptools, wheel,
@@ -39,6 +44,8 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+
+import debpkg
 
 REPO = Path(__file__).resolve().parent.parent
 LOCK = REPO / "deploy" / "requirements-release.txt"
@@ -110,7 +117,8 @@ def changelog_section(text, version):
 
 
 def check_source(root, version):
-    """The tag, both version literals and the README badge must all agree."""
+    """The tag, both version literals, the README badge and the README's
+    .deb install line must all agree."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ReleaseError(f"not a release version: {version!r}")
     found = {
@@ -121,6 +129,9 @@ def check_source(root, version):
         "README.md badge": literal(root / "README.md",
                                    r"badge/version-([0-9.]+)-"),
     }
+    debs = sorted(set(re.findall(r"spark-smi_([0-9.]+)_all\.deb",
+                                 (root / "README.md").read_text(encoding="utf-8"))))
+    found["README.md .deb lines"] = debs[0] if debs == [version] else (debs or "missing")
     wrong = {k: v for k, v in found.items() if v != version}
     if wrong:
         raise ReleaseError(f"version is not {version} in: {wrong}")
@@ -332,7 +343,8 @@ def verify_pypi(files, version, tries=VERIFY_TRIES, wait=VERIFY_WAIT):
 
 
 def github_release(token, version, body, repo=GITHUB_REPO):
-    """Publish the GitHub release for the existing tag and mark it Latest."""
+    """Publish the GitHub release for the existing tag and mark it Latest.
+    Returns GitHub's release object (html_url, upload_url, ...)."""
     payload = {"tag_name": f"v{version}", "name": f"SPARK-SMI {version}",
                "body": body, "make_latest": "true"}
     req = urllib.request.Request(
@@ -344,13 +356,86 @@ def github_release(token, version, body, repo=GITHUB_REPO):
                  "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-            return json.load(r)["html_url"]
+            return json.load(r)
     except urllib.error.HTTPError as e:
         raise ReleaseError(f"GitHub release failed: HTTP {e.code}: "
                            f"{e.read().decode('utf-8', 'replace')[:300]}")
 
 
-def release(version, dry_run):
+def upload_asset(token, page, path):
+    """Attach a file to the release `page` (github_release's result)."""
+    path = Path(path)
+    url = re.sub(r"\{.*\}$", "", page["upload_url"]) + f"?name={path.name}"
+    req = urllib.request.Request(
+        url, data=path.read_bytes(), method="POST",
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28",
+                 "Content-Type": "application/vnd.debian.binary-package"})
+    try:
+        with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise ReleaseError(f"asset upload failed: HTTP {e.code}: "
+                           f"{e.read().decode('utf-8', 'replace')[:300]}")
+
+
+def verify_asset(asset, sha256, size):
+    """GitHub's own record of the attached file must match the built one:
+    its SHA-256 `digest` where the API gives one, else its size. (Reading
+    the API answer avoids the asset download host, which the release
+    runner may not reach.)"""
+    digest = asset.get("digest")
+    if digest:
+        if digest != f"sha256:{sha256}":
+            raise ReleaseError(f"GitHub holds another .deb: {digest}")
+    elif asset.get("size") != size:
+        raise ReleaseError(f"GitHub holds a .deb of {asset.get('size')} bytes, "
+                           f"built {size}")
+    if asset.get("state", "uploaded") != "uploaded":
+        raise ReleaseError(f"the .deb upload is {asset.get('state')}")
+
+
+def nvml_requirement(text):
+    """The nvidia-ml-py entry of requirements.txt, hashes and all."""
+    m = re.search(r"^nvidia-ml-py==\S+(?:[ \t]*\\\n[ \t]+--hash=\S+)+", text, re.M)
+    if not m:
+        raise ReleaseError("requirements.txt has no hash-pinned nvidia-ml-py")
+    return m.group(0) + "\n"
+
+
+def build_package(py, tmp, wheel, version, root=None):
+    """The .deb for this release, from the built wheel plus the hash-pinned
+    nvidia-ml-py wheel, checked before anything is uploaded."""
+    root = root or REPO
+    req, wheels, out = tmp / "nvml-requirements.txt", tmp / "nvml", tmp / "deb"
+    req.write_text(nvml_requirement((root / "requirements.txt").read_text()))
+    wheels.mkdir()
+    out.mkdir()
+    run(py, "-m", "pip", "download", "--quiet", "--no-deps", "--require-hashes",
+        "--only-binary", ":all:", "--dest", wheels, "-r", req)
+    found = sorted(wheels.glob("nvidia_ml_py-*.whl"))
+    if len(found) != 1:
+        raise ReleaseError(f"expected one nvidia-ml-py wheel, got {found}")
+    try:
+        deb = debpkg.build_deb(wheel, found[0], version,
+                               (root / "LICENSE").read_text(encoding="utf-8"), out,
+                               mtime=int(os.environ.get("SOURCE_DATE_EPOCH") or time.time()))
+        debpkg.check_deb(deb, version)
+    except debpkg.DebError as e:
+        raise ReleaseError(f"Debian package: {e}")
+    if shutil.which("dpkg-deb"):
+        run("dpkg-deb", "--info", deb)
+    return deb
+
+
+def deb_note(deb, sha256):
+    return (f"\n\n### Debian package\n\nFor DGX OS, Ubuntu and Debian, no pip needed:\n\n"
+            f"```bash\nsudo apt install ./{deb.name}\n```\n\n"
+            f"SHA-256 `{sha256}`")
+
+
+def release(version, dry_run, deb_out=None):
     notes = check_source(REPO, version)
     pypi_token = github_token = None
     if not dry_run:
@@ -375,17 +460,32 @@ def release(version, dry_run):
         run(py, "-m", "build", "--no-isolation", "--outdir", dist, src)
         files = check_dist(dist, version)
         check_metadata(files, version)
+        deb = build_package(py, tmp, files[0], version)
+        deb_sha = hashlib.sha256(deb.read_bytes()).hexdigest()
         if dry_run:
-            print(f"dry run ok: {', '.join(p.name for p in files)}")
+            if deb_out:
+                shutil.copy2(deb, Path(deb_out) / deb.name)
+            print(f"dry run ok: {', '.join(p.name for p in files)}, "
+                  f"{deb.name} (sha256 {deb_sha})")
             return
 
         for path in files:
             pypi_upload(pypi_token, path)
         # The upload cannot be undone, so the release page comes next, whatever
-        # the check below finds. A bad check still fails the run and alerts.
-        print("released:", github_release(github_token, version, notes), flush=True)
+        # the checks below find. A bad check still fails the run and alerts.
+        page = github_release(github_token, version, notes + deb_note(deb, deb_sha))
+        print("released:", page["html_url"], flush=True)
+        problems = []
+        try:
+            asset = upload_asset(github_token, page, deb)
+            verify_asset(asset, deb_sha, deb.stat().st_size)
+            print(f"attached {deb.name}", flush=True)
+        except ReleaseError as e:
+            problems.append(str(e))
         verify_pypi(files, version)
         print(f"PyPI holds the built files for {PROJECT} {version}")
+        if problems:
+            raise ReleaseError("; ".join(problems))
 
 
 def main():
@@ -393,9 +493,11 @@ def main():
     ap.add_argument("version", help="X.Y.Z, without the leading v")
     ap.add_argument("--dry-run", action="store_true",
                     help="stop before the upload; needs no tokens")
+    ap.add_argument("--deb-out", metavar="DIR",
+                    help="with --dry-run: copy the built .deb into DIR")
     args = ap.parse_args()
     try:
-        release(args.version, args.dry_run)
+        release(args.version, args.dry_run, args.deb_out)
     except (ReleaseError, subprocess.CalledProcessError) as e:
         print(f"release failed: {e}", file=sys.stderr)
         return 1
