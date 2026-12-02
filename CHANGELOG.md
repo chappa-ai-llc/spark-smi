@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.7.1] — 2026-12-02
+
+### Added
+
+- **A Debian package for DGX OS, Ubuntu and Debian.** A fresh DGX Spark
+  refuses `pip install spark-smi` (its Python is "externally managed"), and
+  `--break-system-packages` leaves the command in `~/.local/bin`, off the
+  `PATH` until the next login. Each release now also attaches
+  `spark-smi_<version>_all.deb`: `sudo apt install ./spark-smi_5.7.1_all.deb`
+  puts `spark-smi` in `/usr/bin` for every user, uses the system's
+  `python3-psutil`, and needs no pip. Its SHA-256 is in the release notes.
+  Built by `deploy/debpkg.py` from the same wheel that goes to PyPI.
+- The README opens with the install command for a DGX Spark.
+
+### Fixed
+
+- **The `?` help no longer cuts off on a small terminal.** On 80×24 it
+  showed the global keys and pages 1 and 2, then stopped, with nothing to
+  say the list went on. Now the current page's keys come right after the
+  global ones, and when the list does not fit it scrolls: ↑/↓, PgUp/PgDn,
+  Home/End, with "▲ N more" and "▼ N more" rows. Any other key still closes
+  it, and resizing the terminal redraws it instead of closing it
+  ([#16](https://github.com/chappa-ai-llc/spark-smi/issues/16)).
+- Three help lines were cut at the column edge; they now wrap.
+
+**Config changes:** Nothing to do.
+
 ## [5.7.0] — 2026-11-26
 
 Layout presets ([#14](https://github.com/chappa-ai-llc/spark-smi/issues/14), step 5, the last).
@@ -640,6 +667,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.7.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.1
 [5.7.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.0
 [5.6.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.6.0
 [5.5.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.5.1
