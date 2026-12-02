@@ -4,6 +4,8 @@ Curses-specific calls are confined to this module -- everything else draws
 through the duck-typed screen interface shared by VirtualCurses and real
 curses windows.
 """
+import csv
+import datetime
 import json
 import os
 import shutil
@@ -31,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.9.0"
+    VERSION = "5.10.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -90,6 +92,10 @@ Usage: spark-smi [options]
   --metrics        print one sample in Prometheus text format and exit (for
                    node_exporter's textfile collector). Takes about a
                    second, so rates cover one second
+  --csv [FILE]     write one CSV row per refresh (-n) until Ctrl-C: a UTC
+                   timestamp, then the --metrics series as columns, fixed
+                   by the first sample (or by FILE's header when appending
+                   to it). No FILE or "-": standard output
   --serve [PORT]   read-only HTTP sample server (default port {cluster.DEFAULT_PORT});
                    GET /sample, GET /metrics (Prometheus), GET /healthz. A
                    token in the file named by $SPARK_SMI_TOKEN_FILE (or,
@@ -183,9 +189,65 @@ def _pcie_stuck_from_history(history, gen_max):
     return run >= 3
 
 
+def csv_header(path):
+    """The header row of an existing CSV log, [] for a new or empty file.
+    Raises ValueError when the file is not one of ours (its first column
+    is not "timestamp")."""
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            first = next(csv.reader(f), [])
+    except FileNotFoundError:
+        return []
+    if first and first[0] != "timestamp":
+        raise ValueError(f"{path} is not a spark-smi CSV log (its first column is not 'timestamp')")
+    return first
+
+
+def run_csv(state, target, rate, count=None, sleep=time.sleep, now=None):
+    """--csv (#22): one row per `rate` seconds until Ctrl-C (or `count`
+    rows, for tests). Columns are the first sample's metrics.flat() keys,
+    or the existing file's header, so appending after a restart keeps the
+    file one table: a series that is new since is left out, a missing one
+    is an empty cell. Returns the exit code."""
+    now = now or (lambda: datetime.datetime.now(datetime.timezone.utc))
+    to_stdout = target in ("", "-")
+    try:
+        columns = [] if to_stdout else csv_header(target)
+        out = sys.stdout if to_stdout else open(target, "a", newline="", encoding="utf-8")
+    except (OSError, ValueError) as e:
+        print(f"--csv: {e}", file=sys.stderr)
+        return 1
+    writer = csv.writer(out, lineterminator="\n")
+    try:
+        state.sample()      # so the first row's rates cover one interval
+        n = 0
+        while count is None or n < count:
+            sleep(rate)
+            row = metrics.flat(cluster.build_json_payload(state))
+            if not columns:
+                columns = ["timestamp"] + list(row)
+                writer.writerow(columns)
+            stamp = now().isoformat(timespec="seconds").replace("+00:00", "Z")
+            writer.writerow([stamp] + [metrics.csv_value(row.get(c)) for c in columns[1:]])
+            out.flush()
+            n += 1
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:
+        # `spark-smi --csv | head`: the reader left; quietly stop
+        try:
+            sys.stdout = None
+        except Exception:
+            pass
+    finally:
+        if not to_stdout:
+            out.close()
+    return 0
+
+
 def _parse_args(argv):
     opts = {"loop": False, "rate": DEFAULT_REFRESH_RATE, "help": False, "page": 1,
-            "theme": None, "theme_list": False, "json": False, "metrics": False, "serve": None,
+            "theme": None, "theme_list": False, "json": False, "metrics": False, "csv": None, "serve": None,
             "serve_verbose": False, "share_tasks": False, "share_args": False,
             "cluster": _UNSET, "node_name": None,
             "shot": None, "size": None, "warmup": 0.0, "background": None,
@@ -223,6 +285,11 @@ def _parse_args(argv):
             opts["json"] = True
         elif a == "--metrics":
             opts["metrics"] = True
+        elif a == "--csv":
+            opts["csv"] = "-"
+            if i + 1 < len(argv) and (argv[i + 1] == "-" or not argv[i + 1].startswith("-")):
+                i += 1
+                opts["csv"] = argv[i]
         elif a == "--serve":
             opts["serve"] = cluster.DEFAULT_PORT
             if i + 1 < len(argv) and argv[i + 1].isdigit():
@@ -1669,7 +1736,7 @@ def main():
     elif problems:
         more = f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""
         state.settings_note = f"settings.json: {problems[0]}{more}, default used ({settings_path()})"
-    if state.settings_note and not opts["loop"] and not (opts["json"] or opts["metrics"]
+    if state.settings_note and not opts["loop"] and not (opts["json"] or opts["metrics"] or opts["csv"]
                                                           or opts["serve"] is not None):
         print(f"spark-smi: {state.settings_note}", file=sys.stderr)
 
@@ -1690,6 +1757,10 @@ def main():
         time.sleep(1.0)
         sys.stdout.write(metrics.render(cluster.build_json_payload(state)))
         return
+
+    # --csv: a row per refresh until Ctrl-C (#22)
+    if opts["csv"] is not None:
+        sys.exit(run_csv(state, opts["csv"], opts["rate"]))
 
     # --serve: block forever answering GET /sample, /metrics + /healthz. Never reaches
     # the render paths below -- this process IS the server, nothing else.

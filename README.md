@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.9.0-blue)
+![Version](https://img.shields.io/badge/version-5.10.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.9.0/spark-smi_5.9.0_all.deb
-sudo apt install ./spark-smi_5.9.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.0/spark-smi_5.10.0_all.deb
+sudo apt install ./spark-smi_5.10.0_all.deb
 spark-smi -l
 ```
 
@@ -660,6 +660,10 @@ spark-smi [options]
   --metrics        print one sample in Prometheus text format and exit (for
                    node_exporter's textfile collector). Takes about a
                    second, so rates cover one second
+  --csv [FILE]     write one CSV row per refresh (-n) until Ctrl-C: a UTC
+                   timestamp, then the --metrics series as columns, fixed
+                   by the first sample (or by FILE's header when appending
+                   to it). No FILE or "-": standard output
   --serve [PORT]   read-only HTTP sample server (default port 8817);
                    GET /sample, GET /metrics (Prometheus), GET /healthz. A
                    token in the file named by $SPARK_SMI_TOKEN_FILE (or,
@@ -876,6 +880,25 @@ bytes, hertz, watts, degrees Celsius, and ratios from 0 to 1.
   counted), so use them as they are; don't wrap them in `rate()`.
 - Process names and command lines are never exported, even with
   `--share-tasks`.
+
+### CSV log
+
+`--csv` writes the same series as rows, one per refresh, until Ctrl-C:
+
+```bash
+spark-smi --csv -n 5 run.csv    # a row every 5 seconds, appended to run.csv
+spark-smi --csv | head -3       # to standard output
+```
+
+- The first column is the time in UTC (`2026-12-02T18:00:00Z`). Each
+  other column is a series named like `gpu_power_watts[gpu=0]`, in the
+  units from the table above.
+- The first sample fixes the columns. When FILE already holds a log,
+  `--csv` appends rows under its header and keeps its columns: a series
+  that has disappeared since leaves an empty cell, and a new one is left
+  out. Start a new file to pick up new hardware.
+- `--csv` refuses a file whose first column is not `timestamp`, so it
+  never writes into some other table.
 
 ---
 
@@ -1119,8 +1142,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.9.0/spark-smi_5.9.0_all.deb
-sudo apt install ./spark-smi_5.9.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.0/spark-smi_5.10.0_all.deb
+sudo apt install ./spark-smi_5.10.0_all.deb
 spark-smi -l
 ```
 
@@ -1337,7 +1360,6 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 
 ## Roadmap
 
-- [ ] **CSV Logging Mode** — `--csv` flag to pipe raw metrics to stdout or file for external processing
 - [X] **PyPI Package** — `pip install spark-smi` one-liner install
 - [X] **Capability-driven universal detection** — CPU/GPU/NIC/storage/thermal topology discovered at runtime, not hardcoded to one machine
 - [X] **Page 2 advanced panels + power/clock knobs** — per-GPU detail, per-PF RDMA counters, thermal/SMART, interactive power/clock control
@@ -1350,6 +1372,7 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 - [X] **Other nodes' GPU tasks** — page 5 lists other nodes' GPU processes read-only, opt-in on each agent (`--share-tasks`), command lines only with `--share-args` (5.6)
 - [X] **Layout presets** — `L` presets (graphs, dials, dense), page 3 views (`v`) and pinned dials in the settings file (5.7)
 - [X] **REST API / Prometheus exporter** — the agent's JSON `/sample` and a Prometheus `/metrics`, behind the same token; `--metrics` for node_exporter's textfile collector (5.9)
+- [X] **CSV logging** — `--csv [FILE]` writes the metrics as one row per refresh, to a file or standard output (5.10)
 
 ---
 

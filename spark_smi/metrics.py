@@ -1,5 +1,6 @@
 """Prometheus text exposition of one sample (--serve's GET /metrics, and
---metrics for node_exporter's textfile collector).
+--metrics for node_exporter's textfile collector), and the same series as
+CSV columns (flat(), --csv).
 
 render(payload) takes the same wire payload --json and /sample produce
 (cluster.build_json_payload: plain dicts, mem.vm/mem.swap as dicts) and
@@ -82,6 +83,21 @@ class _Families:
         if key not in fam["samples"]:
             fam["samples"][key] = v
 
+    def flat(self):
+        """{column: value} for CSV (#22): the family without the prefix,
+        then its identifying labels in brackets; descriptive labels
+        (DESCRIPTIVE) are left out of the name. The info family has no
+        place in a row of numbers."""
+        out = {}
+        for name in self.order:
+            short = name[len(PREFIX):]
+            if short == "info":
+                continue
+            for key, v in self.fams[name]["samples"].items():
+                ids = [f"{k}={val}" for k, val in key if k not in DESCRIPTIVE]
+                out.setdefault(f"{short}[{','.join(ids)}]" if ids else short, v)
+        return out
+
     def text(self):
         lines = []
         for name in self.order:
@@ -94,9 +110,26 @@ class _Families:
         return "\n".join(lines) + "\n"
 
 
+DESCRIPTIVE = ("name", "hardware", "model")   # labels that describe, not identify
+
+
 def render(payload):
     """The payload as Prometheus text. Never raises on a malformed section:
     that section is left out."""
+    return _collect(payload).text()
+
+
+def flat(payload):
+    """The payload's series as {CSV column: value} (#22)."""
+    return _collect(payload).flat()
+
+
+def csv_value(v):
+    """A cell: the same number format as the exposition text, '' for none."""
+    return "" if v is None else _fmt(v)
+
+
+def _collect(payload):
     f = _Families()
     p = payload or {}
     f.add("info", "Agent identity; the value is always 1.", 1,
@@ -106,7 +139,7 @@ def render(payload):
             section(f, p)
         except Exception:
             pass
-    return f.text()
+    return f
 
 
 def _cpu(f, p):

@@ -193,3 +193,89 @@ class HttpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CsvTest(unittest.TestCase):
+    """--csv (#22): rows of the metrics series."""
+
+    def setUp(self):
+        import tempfile
+        from datetime import datetime, timezone
+        from unittest import mock
+        from spark_smi import app
+        self.app = app
+        self.dir = tempfile.mkdtemp()
+        self.payloads = [payload(), payload()]
+        it = iter(self.payloads * 10)
+        p = mock.patch.object(cluster, "build_json_payload", lambda state: next(it))
+        p.start()
+        self.addCleanup(p.stop)
+        self.state = mock.Mock()
+        self.now = lambda: datetime(2026, 12, 2, 18, 0, 0, tzinfo=timezone.utc)
+
+    def run_csv(self, target, count=2):
+        return self.app.run_csv(self.state, target, 1.0, count=count, sleep=lambda s: None, now=self.now)
+
+    def rows(self, path):
+        import csv
+        with open(path, newline="", encoding="utf-8") as f:
+            return list(csv.reader(f))
+
+    def test_new_file_gets_a_header_and_rows(self):
+        path = os.path.join(self.dir, "log.csv")
+        self.assertEqual(self.run_csv(path), 0)
+        rows = self.rows(path)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0][0], "timestamp")
+        self.assertIn("gpu_power_watts[gpu=0]", rows[0])
+        self.assertIn('disk_used_ratio[device=nvme0n1]', rows[0])
+        self.assertNotIn("info", " ".join(rows[0]))
+        self.assertEqual(rows[1][0], "2026-12-02T18:00:00Z")
+        self.assertEqual(rows[1][rows[0].index("gpu_power_watts[gpu=0]")], "330")
+        self.assertTrue(all(len(r) == len(rows[0]) for r in rows))
+
+    def test_append_keeps_the_files_columns(self):
+        path = os.path.join(self.dir, "log.csv")
+        self.run_csv(path, count=1)
+        header = self.rows(path)[0]
+        # since then: GPU 0 is gone, a new sensor appeared
+        for p in self.payloads:
+            p["gpus"] = p["gpus"][1:]
+            p["caps"]["gpu"] = p["caps"]["gpu"][1:]
+            p["thermal"].append({"label": "new_one", "temp_c": 50.0, "hwname": "x"})
+        self.run_csv(path, count=1)
+        rows = self.rows(path)
+        self.assertEqual(len(rows), 3, "no second header")
+        self.assertEqual(rows[0], header)
+        self.assertEqual(rows[2][header.index("gpu_power_watts[gpu=0]")], "")
+        self.assertNotIn("new_one", ",".join(rows[0]))
+
+    def test_refuses_a_file_that_is_not_ours(self):
+        path = os.path.join(self.dir, "other.csv")
+        with open(path, "w") as f:
+            f.write("name,value\na,1\n")
+        from contextlib import redirect_stderr
+        import io
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(self.run_csv(path), 1)
+        self.assertIn("not a spark-smi CSV log", err.getvalue())
+        self.assertEqual(self.rows(path), [["name", "value"], ["a", "1"]])
+
+    def test_stdout(self):
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(self.run_csv("-"), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith("timestamp,"))
+
+    def test_parse(self):
+        parse = self.app._parse_args
+        self.assertEqual(parse(["--csv"])["csv"], "-")
+        self.assertEqual(parse(["--csv", "-"])["csv"], "-")
+        self.assertEqual(parse(["--csv", "log.csv", "-n", "5"])["csv"], "log.csv")
+        o = parse(["--csv", "-n", "5"])
+        self.assertEqual((o["csv"], o["rate"], o["unknown"]), ("-", 5.0, None))

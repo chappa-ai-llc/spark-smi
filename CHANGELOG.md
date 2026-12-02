@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.10.0] — 2026-12-02
+
+### Added
+
+- **A CSV log for spreadsheets and scripts.** `spark-smi --csv run.csv`
+  writes one row per refresh (`-n`) until Ctrl-C: a UTC timestamp, then
+  every series `/metrics` has, as columns such as
+  `gpu_power_watts[gpu=0]`, in the same units. Leave out the file name
+  for standard output. Appending to an existing log keeps its columns, so
+  a restart does not start a second table, and `--csv` refuses a file
+  that is not one of its logs. (#22)
+
+**Config changes:** Nothing to do.
+
 ## [5.9.0] — 2026-12-02
 
 ### Added
@@ -727,6 +741,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.10.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.0
 [5.9.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.9.0
 [5.8.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.1
 [5.8.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.0
