@@ -18,7 +18,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.8.0"
+    VERSION = "5.8.1"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -1556,11 +1556,13 @@ def _row_procs(inner, gpu):
 
 
 def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda, driver, cuda,
-                             gpu_idx=None, knob_ui=None):
+                             gpu_idx=None, knob_ui=None, compact=False):
     """`gpu_idx`/`knob_ui` (Phase 4, both None outside live mode / read-only
     page 2) select this GPU's slice of the interactive knob registry and
     whether it's the tab-selected GPU -- see knobs.py's KnobUI and
-    build_page2's per-GPU loop."""
+    build_page2's per-GPU loop. `compact` (a short terminal, #20) leaves
+    out the STATE and PROCS rows, and THROTTLE while nothing throttles;
+    the rows that hold knobs always stay."""
     name = gpu.get("name", "Unknown")
     inner = width - 2
     is_selected = knob_ui is not None and gpu_idx == knob_ui.get("selected_gpu")
@@ -1615,9 +1617,13 @@ def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda
         f_th, th_right = _row_thermal(inner, gpu)
         if f_th is not None:
             p.add_row(_finish_row(f_th), right=th_right)
-        f_thr = _row_throttle(inner, gpu)
+        throttling = bool((gpu.get("throttle") or {}).get("any"))
+        f_thr = _row_throttle(inner, gpu) if throttling or not compact else None
         if f_thr is not None:
             p.add_row(_finish_row(f_thr))
+
+    if compact:
+        return p
 
     f_state, state_right = _row_state(inner, gpu, show_driver_cuda, driver, cuda)
     p.add_row(_finish_row(f_state), right=state_right)
@@ -2044,6 +2050,48 @@ def _page2_thermal_fit(entries, inner, paired, has_spbm, pcie, tail, budget):
     return dict(cfg, entries=ents, bars=n <= max_bars, per_row=n, max_rows=max(1, rows)), above, below
 
 
+def _page2_drop_tail(body, limit, hidden=()):
+    """Page 2's last resort on a short terminal (#20): drops whole panels
+    from the bottom (side-by-side panels go together) until the next free
+    row, plus one for the note _page2_note_hidden adds, is at most `limit`.
+    The first panel always stays; `hidden` names panels already left out.
+    (panels, next row)."""
+    body = list(body)
+    gone = []
+    while len(body) > 1 and _next_row(body) + 1 > limit:
+        last_y = max(p.y for p in body)
+        drop = [p for p in body if p.y == last_y]
+        if len(drop) == len(body):
+            break
+        gone = [_panel_name(p) for p in drop] + gone
+        body = [p for p in body if p.y != last_y]
+    return _page2_note_hidden(body, list(hidden) + gone)
+
+
+def _page2_note_hidden(body, names):
+    """A row in the lowest panel naming the panels a short terminal left
+    out, so nothing goes missing silently. (panels, next row)."""
+    names = [n for n in dict.fromkeys(names) if n]
+    if body and names:
+        keep = max(body, key=lambda p: p.y + p.total_height)
+        keep.add_row([(2, f"▼ terminal too short for {', '.join(names)}", 6)])
+    return body, _next_row(body)
+
+
+def _next_row(body):
+    return max((p.y + p.total_height + 1 for p in body), default=1)
+
+
+def _panel_name(p):
+    """A panel's title up to its first space-separated detail: 'GPU 0', 'NIC',
+    'POWER RAILS'."""
+    first = (p.title or [("", 0)])
+    text = next((t for t, slot in first if slot == 9), first[0][0]).strip()
+    if text.startswith("GPU "):
+        text = " ".join(text.split()[:2])
+    return text or "panel"
+
+
 def build_page2(state, tier, width, x0=0, height=None, knob_ui=None, theme_toast=None,
                  remote=None, cluster_tabs=False, has_perf=False):
     """Builds page 2: header (ADVANCED tab active), one full-width detail
@@ -2083,90 +2131,115 @@ def build_page2(state, tier, width, x0=0, height=None, knob_ui=None, theme_toast
     paired = tier == "wide" and width >= 90
 
     out.append(_build_header(x0, width, tier, page=2, cluster_tabs=cluster_tabs, remote=remote, has_perf=has_perf))
-    y = 1
+    footer_rows = len(page2_footer(state, x0, width, 0, knob_ui, theme_toast, remote).rows)
 
-    for idx, gpu in enumerate(gpus):
+    def build(compact, show_pcie, show_thermals=True):
+        # (panels, next free row) at one level of the short-terminal steps
+        body = []
+        y = 1
+        note_row = (pcie_links and not show_pcie) or not show_thermals   # _page2_note_hidden's
+        for idx, gpu in enumerate(gpus):
+            try:
+                caps = gpu_caps[idx] if idx < len(gpu_caps) else {}
+                panel = _build_gpu_detail_panel(y, x0, width, gpu, caps, mem,
+                                                 idx == len(gpus) - 1, driver, cuda,
+                                                 gpu_idx=idx, knob_ui=knob_ui, compact=compact)
+                body.append(panel)
+                y += panel.total_height + 1
+            except Exception:
+                continue
+
         try:
-            caps = gpu_caps[idx] if idx < len(gpu_caps) else {}
-            panel = _build_gpu_detail_panel(y, x0, width, gpu, caps, mem,
-                                             idx == len(gpus) - 1, driver, cuda,
-                                             gpu_idx=idx, knob_ui=knob_ui)
-            out.append(panel)
-            y += panel.total_height + 1
-        except Exception:
-            continue
-
-    try:
-        title_extra = _nic_panel_title(nics, nics_pf, nic_fw)
-        nic_panel = _build_nic_panel(y, x0, width, nics_pf, title_extra, nic_asic_temp)
-        out.append(nic_panel)
-        y += nic_panel.total_height + 1
-    except Exception:
-        pass
-
-    # Phase 8: absent entirely (not even an empty-state row) when the
-    # collector found nothing -- e.g. Windows/macOS dev boxes with no
-    # /sys/bus/pci/devices tree at all, matching the POWER RAILS panel's
-    # "only build it when there's something to show" gating just below.
-    def pcie(compact):
-        if not pcie_links:
-            return []
-        try:
-            return [_build_pcie_links_panel(0, x0, width, pcie_links, gpus, problems_only=compact)]
-        except Exception:
-            return []
-
-    show_rails = has_spbm and bool(power_rails)
-    if paired:
-        half = (width - 2) // 2
-        th_w, sm_x, sm_w = half, x0 + half + 2, width - half - 2
-    else:
-        th_w, sm_x, sm_w = width, x0, width
-
-    def tail(essentials):
-        # Panels below THERMALS, built at y=0 and moved once its height is
-        # known: POWER RAILS, then NVME SMART unless it sits beside THERMALS.
-        built = []
-        try:
-            if show_rails:
-                built.append(_build_power_rails_panel(0, x0, width, power_rails,
-                                                      essentials_only=essentials, knob_ui=knob_ui))
-            if not paired:
-                built.append(_build_nvme_smart_panel(0, x0, width, smart))
+            title_extra = _nic_panel_title(nics, nics_pf, nic_fw)
+            nic_panel = _build_nic_panel(y, x0, width, nics_pf, title_extra, nic_asic_temp)
+            body.append(nic_panel)
+            y += nic_panel.total_height + 1
         except Exception:
             pass
-        return built
 
-    footer_rows = len(page2_footer(state, x0, width, 0, knob_ui, theme_toast, remote).rows)
-    th_cfg, above, tail_panels = _page2_thermal_fit(
-        thermal_entries, th_w - 2, paired, has_spbm, pcie, tail,
-        None if not height else height - y - footer_rows)
-    for panel in above:
-        panel.y = y
-        out.append(panel)
-        y += panel.total_height + 1
-    try:
-        sm_panel = _build_nvme_smart_panel(y, sm_x, sm_w, smart) if paired else None
-    except Exception:
-        sm_panel = None
+        # Phase 8: absent entirely (not even an empty-state row) when the
+        # collector found nothing -- e.g. Windows/macOS dev boxes with no
+        # /sys/bus/pci/devices tree at all, matching the POWER RAILS panel's
+        # "only build it when there's something to show" gating just below.
+        def pcie(problems_only):
+            if not pcie_links or not show_pcie:
+                return []
+            try:
+                return [_build_pcie_links_panel(0, x0, width, pcie_links, gpus, problems_only=problems_only)]
+            except Exception:
+                return []
 
-    try:
-        th_panel = _build_thermals_panel(y, x0, th_w, th_cfg["entries"], paired=paired, has_spbm=has_spbm,
-                                         show_bars=th_cfg["bars"], per_row=th_cfg["per_row"],
-                                         max_rows=th_cfg["max_rows"])
-        out.append(th_panel)
-        block = th_panel.total_height
-        if sm_panel is not None:
-            out.append(sm_panel)
-            block = max(block, sm_panel.total_height)
-        y += block + 1
-    except Exception:
-        pass
-    for panel in tail_panels:
-        panel.y = y
-        out.append(panel)
-        y += panel.total_height + 1
+        show_rails = has_spbm and bool(power_rails)
+        if paired:
+            half = (width - 2) // 2
+            th_w, sm_x, sm_w = half, x0 + half + 2, width - half - 2
+        else:
+            th_w, sm_x, sm_w = width, x0, width
 
+        def tail(essentials):
+            # Panels below THERMALS, built at y=0 and moved once its height is
+            # known: POWER RAILS, then NVME SMART unless it sits beside THERMALS.
+            built = []
+            try:
+                if show_rails:
+                    built.append(_build_power_rails_panel(0, x0, width, power_rails,
+                                                          essentials_only=essentials, knob_ui=knob_ui))
+                if not paired and show_thermals:
+                    built.append(_build_nvme_smart_panel(0, x0, width, smart))
+            except Exception:
+                pass
+            return built
+
+        th_cfg, above, tail_panels = _page2_thermal_fit(
+            thermal_entries, th_w - 2, paired, has_spbm, pcie, tail,
+            None if not height else height - y - footer_rows - (1 if note_row else 0))
+        for panel in above:
+            panel.y = y
+            body.append(panel)
+            y += panel.total_height + 1
+        try:
+            sm_panel = _build_nvme_smart_panel(y, sm_x, sm_w, smart) if paired and show_thermals else None
+        except Exception:
+            sm_panel = None
+
+        try:
+            if not show_thermals:
+                raise LookupError("left out on a short terminal (#20)")
+            th_panel = _build_thermals_panel(y, x0, th_w, th_cfg["entries"], paired=paired, has_spbm=has_spbm,
+                                             show_bars=th_cfg["bars"], per_row=th_cfg["per_row"],
+                                             max_rows=th_cfg["max_rows"])
+            body.append(th_panel)
+            block = th_panel.total_height
+            if sm_panel is not None:
+                body.append(sm_panel)
+                block = max(block, sm_panel.total_height)
+            y += block + 1
+        except Exception:
+            pass
+        for panel in tail_panels:
+            panel.y = y
+            body.append(panel)
+            y += panel.total_height + 1
+        if show_thermals and thermal_entries and (th_cfg["max_rows"] or 2) < 2:
+            # room for the "+N more" row alone: no sensor at all, so this
+            # step does not fit
+            y = height + 1
+        return body, y
+
+    # Short terminal (#20): compact GPU panels, then no PCIE LINKS, then no
+    # THERMALS / NVME SMART (POWER RAILS holds knobs), then whole panels
+    # from the bottom; a row names whatever was left out.
+    steps = ((False, True, True), (True, True, True), (True, False, True), (True, False, False))
+    for compact, show_pcie, show_thermals in steps:
+        body, y = build(compact, show_pcie, show_thermals)
+        hidden = (["PCIE LINKS"] if pcie_links and not show_pcie else []) + \
+                 ([] if show_thermals else ["THERMALS", "NVME SMART"])
+        if not height or y + footer_rows + (1 if hidden else 0) <= height:
+            body, y = _page2_note_hidden(body, hidden)
+            break
+    else:
+        body, y = _page2_drop_tail(body, height - footer_rows, hidden)
+    out += body
     out.append(page2_footer(state, x0, width, y, knob_ui, theme_toast, remote))
     return out
 

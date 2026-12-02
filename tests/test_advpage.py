@@ -237,6 +237,64 @@ class NormalPage2FitTest(unittest.TestCase):
                 built, _ = self._page(w, h)
                 self._assert_fits(built, h)
 
+    def _links(self, s):
+        s["pcie_links"] = [{"name": "GeForce RTX 3090", "addr": "0004:01:00.0", "class_label": "gpu",
+                            "gen_cur": 1, "width_cur": 4, "gen_max_eff": 4, "width_max_eff": 4, "degraded": True}]
+        s["pcie_links"] += [{"name": "ConnectX-7", "addr": f"000{i}:01:00.0", "class_label": "network",
+                             "gen_cur": 5, "width_cur": 4, "gen_max_eff": 5, "width_max_eff": 4,
+                             "degraded": False} for i in range(5)]
+        return s
+
+    def test_footer_on_screen_at_every_height(self):
+        # #20: below ~38 rows the GPU and NIC panels alone used to overflow
+        s = self._links(_sample(long=False))
+        for w in (80, 100, 120, 160):
+            for h in range(12, 61):
+                built, _ = self._page(w, h, s)
+                self._assert_fits(built, h)
+                footer = built[-1]
+                for p in built[1:-1]:
+                    self.assertLess(p.y + p.total_height, footer.y + 1, (w, h, p.title))
+
+    def test_short_terminal_steps(self):
+        s = self._links(_sample(long=False))
+        built, text = self._page(160, 60, s)
+        self.assertIn("persistence", text)
+        self.assertIn("llama-server", text)
+        self.assertNotIn("terminal too short", text)
+        # compact GPU panels first: knob rows stay, STATE / PROCS / idle THROTTLE go
+        built, text = self._page(160, 34, s)
+        self.assertNotIn("persistence", text)
+        self.assertNotIn("llama-server", text)
+        self.assertIn("POWER", text)
+        self.assertIn("CLOCKS", text)
+        self.assertIn("PCIE LINKS", text)
+        self.assertNotIn("terminal too short", text)
+        # then PCIE LINKS, named
+        built, text = self._page(160, 30, s)
+        self.assertIn("terminal too short for PCIE LINKS", text)
+        self.assertIn("THERMALS", text)
+        # then THERMALS and NVME SMART, keeping POWER RAILS' knobs
+        built, text = self._page(160, 24, s)
+        self.assertIn("terminal too short for PCIE LINKS, THERMALS, NVME SMART", text)
+        self.assertIn("POWER RAILS", text)
+        # last, whole panels from the bottom
+        built, text = self._page(160, 16, s)
+        self.assertIn("POWER RAILS", text.split("terminal too short for")[1])
+        self.assertIn("GPU 0", text)
+
+    def test_compact_keeps_an_active_throttle(self):
+        from spark_smi import pages
+        s = _sample(long=False)
+        g, c = s["gpus"][0], s["caps"]["gpu"][0]
+        p = pages._build_gpu_detail_panel(1, 0, 160, g, c, s["mem"], True, "580", "13.0", compact=True)
+        idle = len(p.rows)
+        g = dict(g, throttle={"any": True, "flags": {"thermal": True}})
+        p = pages._build_gpu_detail_panel(1, 0, 160, g, c, s["mem"], True, "580", "13.0", compact=True)
+        self.assertEqual(len(p.rows), idle + 1)
+        full = pages._build_gpu_detail_panel(1, 0, 160, g, c, s["mem"], True, "580", "13.0")
+        self.assertEqual(len(full.rows), idle + 3)
+
     def test_pcie_links_shrink_to_their_problems_before_sensors_hide(self):
         s = _sample(long=False)
         s["pcie_links"] = [{"name": "GeForce RTX 3090", "addr": "0004:01:00.0", "class_label": "gpu",
