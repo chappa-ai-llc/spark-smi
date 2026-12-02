@@ -33,7 +33,8 @@ the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
 page 5's session grouping and confirm gate, page 5's remote tasks (wire cut, merge, read-only gates), page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
-and the layout presets, page 3 views and settings file): `python3 -m unittest discover -s deploy` and
+the layout presets, page 3 views and settings file, the `?` help overlay
+and the changelog-matches-VERSION check): `python3 -m unittest discover -s deploy` and
 `python3 -m unittest discover -s tests` (the second needs psutil installed). Packaging is setuptools via
 `pyproject.toml`; the pip entry point is `spark-smi = spark_smi.__main__:main`.
 

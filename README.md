@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.7.0-blue)
+![Version](https://img.shields.io/badge/version-5.7.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -492,7 +492,7 @@ directory, plus ASIC temperature from the NIC's own hwmon device.
 | `u` | all | Toggle memory units (GiB / GB, decimal) |
 | `c` | all | Cycle color theme (see "Themes" above; capital `T` is an undocumented alias) |
 | `S` | all | Save the screen as an SVG picture in the current folder, named `spark-smi-page<N>-<date>-<time>.svg` |
-| `?` | all | Toggle the help overlay (any key dismisses it) |
+| `?` | all | Toggle the help overlay (↑/↓, PgUp/PgDn scroll it on a small terminal; any other key closes it) |
 | `n` | 1 | Show active NICs only |
 | `s` | 1 | Sort NIC rows by current rate (max of RX/TX), descending — toggle back to detection order |
 | `g` | 1 / 3 / 5 | Graph size: auto / large / compact (see "Big screens"); remembered |
