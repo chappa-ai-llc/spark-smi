@@ -43,6 +43,11 @@ class Panel:
         self.title_right = title_right or []
         self.kind = kind
         self.rows = []
+        # Page 2's knob bookkeeping (#23): the knob ids this panel draws, and
+        # the GPU index of a GPU detail panel, so live mode's keys reach
+        # only what is on screen (pages.knobs_shown).
+        self.knobs = ()
+        self.gpu_idx = None
 
     def add_row(self, segments, right=None):
         self.rows.append((segments, right or []))

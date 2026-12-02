@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.10.1] — 2026-12-02
+
+### Fixed
+
+- **Page 2's knob keys no longer reach knobs you cannot see.** On a short
+  terminal, page 2 leaves out rail rows, the POWER RAILS panel or a lower
+  GPU panel. `P`, `C`, `M`, `R`, `X` and `tab` could still pick those
+  knobs, so a limit could be stepped while it was drawn nowhere. The keys
+  now reach only what the page draws. A focus whose knob a resize hides is
+  cancelled, and the footer offers only keys that do something. (#23)
+
+**Config changes:** Nothing to do.
+
 ## [5.10.0] — 2026-12-02
 
 ### Added
@@ -741,6 +754,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.10.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.1
 [5.10.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.0
 [5.9.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.9.0
 [5.8.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.1

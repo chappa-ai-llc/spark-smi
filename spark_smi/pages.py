@@ -18,7 +18,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.10.0"
+    VERSION = "5.10.1"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -1592,6 +1592,12 @@ def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda
     sm_knob = _knob("clk_sm")
     mem_clk_knob = _knob("clk_mem")
 
+    p.gpu_idx = gpu_idx
+    # Knobs this panel puts on screen (#23): the clock locks sit on the
+    # clocks row, reset/persist act on the GPU as a whole (their confirm
+    # prompt names it), the power limit only where its row is drawn.
+    p.knobs = {k["id"] for k in registry if k.get("gpu_id") == gid and k.get("kind") != "gpu_power"}
+
     clk_right = [] if caps.get("power_limit") else [("power-limit API: N/A — knob hidden", 6)]
     f_clk = _row_clocks(inner, gpu, caps, reserve=_right_reserve(clk_right),
                          focus_id=focus_id, pending=pending, sm_knob=sm_knob, mem_knob=mem_clk_knob)
@@ -1614,6 +1620,8 @@ def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda
             f_pwr, pwr_right = _row_power(inner, gpu, knob=power_knob, focus_id=focus_id, pending=pending)
             if f_pwr is not None:
                 p.add_row(_finish_row(f_pwr), right=pwr_right)
+                if power_knob is not None:
+                    p.knobs.add(power_knob["id"])
         f_th, th_right = _row_thermal(inner, gpu)
         if f_th is not None:
             p.add_row(_finish_row(f_th), right=th_right)
@@ -1902,6 +1910,7 @@ def _build_power_rails_panel(y, x0, width, rails, kind="top", essentials_only=Fa
         # -- what's interactive is the CAP, so a focused rail steps/shows
         # the pending cap value in place of the static "of 250 W" tail.
         is_focused = focus_id == f"rail:{r['label']}"
+        p.knobs = tuple(p.knobs) + (f"rail:{r['label']}",)
         pct = max(0.0, min((r["watts"] / cap) * 100 if cap else 0.0, 100.0))
         f = _Flow(inner - 1)
         f.add(f"{r['label']:<10}", 3)
@@ -2082,6 +2091,18 @@ def _next_row(body):
     return max((p.y + p.total_height + 1 for p in body), default=1)
 
 
+def knobs_shown(built, registry):
+    """(registry entries some panel in `built` draws, GPU panels drawn) --
+    page 2's knob keys reach only what is on screen (#23): a short terminal
+    leaves out rail rows, POWER RAILS or a lower GPU panel."""
+    ids, gpu_panels = set(), set()
+    for p in built or []:
+        ids.update(getattr(p, "knobs", ()) or ())
+        if getattr(p, "gpu_idx", None) is not None:
+            gpu_panels.add(p.gpu_idx)
+    return [k for k in registry or [] if k.get("id") in ids], len(gpu_panels)
+
+
 def _panel_name(p):
     """A panel's title up to its first space-separated detail: 'GPU 0', 'NIC',
     'POWER RAILS'."""
@@ -2240,6 +2261,9 @@ def build_page2(state, tier, width, x0=0, height=None, knob_ui=None, theme_toast
     else:
         body, y = _page2_drop_tail(body, height - footer_rows, hidden)
     out += body
+    if knob_ui is not None:
+        # the footer offers only keys that reach a knob on screen (#23)
+        knob_ui = dict(knob_ui, registry=knobs_shown(body, knob_ui.get("registry"))[0])
     out.append(page2_footer(state, x0, width, y, knob_ui, theme_toast, remote))
     return out
 
