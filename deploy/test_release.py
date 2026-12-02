@@ -49,6 +49,8 @@ def make_source(root, init="1.2.0", toml="1.2.0", badge="1.2.0", deb="1.2.0"):
     (root / "CHANGELOG.md").write_text(CHANGELOG)
     (root / "requirements.txt").write_text(REQUIREMENTS)
     (root / "LICENSE").write_text("MIT License\n\nCopyright (c) 2025 x\n")
+    (root / "deploy" / "grafana").mkdir(parents=True)
+    (root / release.DASHBOARD).write_text('{"uid": "spark-smi", "panels": [{"id": 1}]}\n')
 
 
 def make_nvml_wheel(dest):
@@ -352,6 +354,18 @@ class DebAsset(unittest.TestCase):
         self.assertEqual(req.get_header("Content-type"), "application/vnd.debian.binary-package")
         self.assertEqual(req.data, b"!<arch>\n")
 
+    def test_dashboard_goes_up_as_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            dash = Path(d) / "spark-smi-grafana.json"
+            dash.write_text("{}")
+            resp = io.BytesIO(b"{}")
+            with mock.patch("urllib.request.urlopen", return_value=resp) as m:
+                release.upload_asset("tok", {"upload_url": "https://u/a{?name,label}"},
+                                     dash, "application/json")
+        req = m.call_args[0][0]
+        self.assertEqual(req.full_url, "https://u/a?name=spark-smi-grafana.json")
+        self.assertEqual(req.get_header("Content-type"), "application/json")
+
     def test_verify_reads_githubs_digest_or_size(self):
         good = hashlib.sha256(b"deb").hexdigest()
         release.verify_asset({"digest": f"sha256:{good}", "size": 3, "state": "uploaded"}, good, 3)
@@ -360,6 +374,20 @@ class DebAsset(unittest.TestCase):
                     {"digest": f"sha256:{good}", "state": "starter"}):
             with self.subTest(bad), self.assertRaises(release.ReleaseError):
                 release.verify_asset(bad, good, 3)
+
+    def test_dashboard_is_checked_before_anything_runs(self):
+        for text in (None, "{not json", '{"uid": "x", "panels": []}', "[]"):
+            with self.subTest(text), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(release, "REPO", Path(d)), \
+                    mock.patch.object(release, "run") as run:
+                make_source(Path(d))
+                if text is None:
+                    (Path(d) / release.DASHBOARD).unlink()
+                else:
+                    (Path(d) / release.DASHBOARD).write_text(text)
+                with self.assertRaisesRegex(release.ReleaseError, "spark-smi-grafana.json"):
+                    release.release("1.2.0", dry_run=True)
+                run.assert_not_called()
 
 
 class ReleaseOrder(unittest.TestCase):
@@ -384,7 +412,7 @@ class ReleaseOrder(unittest.TestCase):
                 release.release("1.2.0", dry_run=False)
             run.assert_not_called()
 
-    def real_run(self, verify=None, asset_error=None):
+    def real_run(self, verify=None, asset_error=None, dash_error=None):
         """A real run with no network or tools: returns the commands and calls."""
         calls, cmds, uploads = [], [], []
 
@@ -404,10 +432,12 @@ class ReleaseOrder(unittest.TestCase):
             self.notes = body
             return {"html_url": "https://g/r", "upload_url": "https://u/a{?name,label}"}
 
-        def fake_asset(token, page, path):
+        def fake_asset(token, page, path, ctype=release.DEB_TYPE):
             calls.append(f"asset {Path(path).name}")
-            if asset_error:
+            if asset_error and path.name.endswith(".deb"):
                 raise asset_error
+            if dash_error and path.name.endswith(".json"):
+                raise dash_error
             return {"browser_download_url": "https://g/d"}
 
         def fake_verify(*a):
@@ -445,20 +475,29 @@ class ReleaseOrder(unittest.TestCase):
         return calls, cmds
 
     DEB = "asset spark-smi_1.2.0_all.deb"
+    DASH = "asset spark-smi-grafana.json"
 
     def test_upload_then_page_then_deb_then_verify(self):
         calls, _ = self.real_run()
-        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, "verify"])
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify"])
         self.assertIn("sudo apt install ./spark-smi_1.2.0_all.deb", self.notes)
+        self.assertIn("### Grafana dashboard", self.notes)
         self.assertRegex(self.notes, r"SHA-256 `[0-9a-f]{64}`")
 
     def test_page_is_made_even_when_verify_fails(self):
         calls, _ = self.real_run(verify=release.ReleaseError("bad"))
-        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, "verify", "failed: bad"])
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify",
+                                 "failed: bad"])
 
     def test_failed_deb_upload_still_verifies_pypi_then_fails(self):
         calls, _ = self.real_run(asset_error=release.ReleaseError("asset"))
-        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, "verify", "failed: asset"])
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify",
+                                 "failed: asset"])
+
+    def test_failed_dashboard_upload_still_verifies_pypi_then_fails(self):
+        calls, _ = self.real_run(dash_error=release.ReleaseError("dash"))
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify",
+                                 "failed: dash"])
 
     def test_nvml_wheel_is_fetched_by_hash(self):
         _, cmds = self.real_run()

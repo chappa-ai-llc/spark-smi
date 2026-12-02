@@ -11,7 +11,8 @@ a failure after it needs a new version, never a re-tag.
 
 Besides the wheel and sdist for PyPI, each release attaches a Debian
 package to its GitHub release (deploy/debpkg.py): spark-smi_X.Y.Z_all.deb,
-built from the same wheel, for systems whose Python refuses pip (PEP 668).
+built from the same wheel, for systems whose Python refuses pip (PEP 668),
+and the Grafana dashboard (deploy/grafana/spark-smi-grafana.json, #24).
 
 Needs PYPI_TOKEN_FILE and GITHUB_TOKEN_FILE, each the path of a file holding
 one token. Standard library only. The build tools (build, setuptools, wheel,
@@ -49,6 +50,8 @@ import debpkg
 
 REPO = Path(__file__).resolve().parent.parent
 LOCK = REPO / "deploy" / "requirements-release.txt"
+DASHBOARD = Path("deploy") / "grafana" / "spark-smi-grafana.json"
+DEB_TYPE = "application/vnd.debian.binary-package"
 PROJECT = "spark-smi"
 GITHUB_REPO = os.environ.get("RELEASE_GITHUB_REPO", "chappa-ai-llc/spark-smi")
 PYPI_UPLOAD_URL = os.environ.get("RELEASE_PYPI_UPLOAD_URL",
@@ -362,7 +365,7 @@ def github_release(token, version, body, repo=GITHUB_REPO):
                            f"{e.read().decode('utf-8', 'replace')[:300]}")
 
 
-def upload_asset(token, page, path):
+def upload_asset(token, page, path, ctype=DEB_TYPE):
     """Attach a file to the release `page` (github_release's result)."""
     path = Path(path)
     url = re.sub(r"\{.*\}$", "", page["upload_url"]) + f"?name={path.name}"
@@ -371,16 +374,16 @@ def upload_asset(token, page, path):
         headers={"Authorization": f"Bearer {token}",
                  "Accept": "application/vnd.github+json",
                  "X-GitHub-Api-Version": "2022-11-28",
-                 "Content-Type": "application/vnd.debian.binary-package"})
+                 "Content-Type": ctype})
     try:
         with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        raise ReleaseError(f"asset upload failed: HTTP {e.code}: "
+        raise ReleaseError(f"{path.name}: asset upload failed: HTTP {e.code}: "
                            f"{e.read().decode('utf-8', 'replace')[:300]}")
 
 
-def verify_asset(asset, sha256, size):
+def verify_asset(asset, sha256, size, what=".deb"):
     """GitHub's own record of the attached file must match the built one:
     its SHA-256 `digest` where the API gives one, else its size. (Reading
     the API answer avoids the asset download host, which the release
@@ -388,12 +391,24 @@ def verify_asset(asset, sha256, size):
     digest = asset.get("digest")
     if digest:
         if digest != f"sha256:{sha256}":
-            raise ReleaseError(f"GitHub holds another .deb: {digest}")
+            raise ReleaseError(f"GitHub holds another {what}: {digest}")
     elif asset.get("size") != size:
-        raise ReleaseError(f"GitHub holds a .deb of {asset.get('size')} bytes, "
+        raise ReleaseError(f"GitHub holds a {what} of {asset.get('size')} bytes, "
                            f"built {size}")
     if asset.get("state", "uploaded") != "uploaded":
-        raise ReleaseError(f"the .deb upload is {asset.get('state')}")
+        raise ReleaseError(f"the {what} upload is {asset.get('state')}")
+
+
+def check_dashboard(root):
+    """The Grafana dashboard: JSON with panels, checked before any upload."""
+    path = root / DASHBOARD
+    try:
+        dash = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ReleaseError(f"{DASHBOARD}: {e}")
+    if not isinstance(dash, dict) or not dash.get("panels") or not dash.get("uid"):
+        raise ReleaseError(f"{DASHBOARD}: not a dashboard with a uid and panels")
+    return path
 
 
 def nvml_requirement(text):
@@ -435,8 +450,15 @@ def deb_note(deb, sha256):
             f"SHA-256 `{sha256}`")
 
 
+def dashboard_note(path):
+    return (f"\n\n### Grafana dashboard\n\n`{path.name}` shows the Prometheus metrics. "
+            "In Grafana: Dashboards, New, Import, upload the file, pick the Prometheus "
+            "data source. Steps: README, \"Prometheus and Grafana\".")
+
+
 def release(version, dry_run, deb_out=None):
     notes = check_source(REPO, version)
+    dashboard = check_dashboard(REPO)
     pypi_token = github_token = None
     if not dry_run:
         pypi_token = read_token("PYPI_TOKEN_FILE")
@@ -466,20 +488,28 @@ def release(version, dry_run, deb_out=None):
             if deb_out:
                 shutil.copy2(deb, Path(deb_out) / deb.name)
             print(f"dry run ok: {', '.join(p.name for p in files)}, "
-                  f"{deb.name} (sha256 {deb_sha})")
+                  f"{deb.name} (sha256 {deb_sha}), {dashboard.name}")
             return
 
         for path in files:
             pypi_upload(pypi_token, path)
         # The upload cannot be undone, so the release page comes next, whatever
         # the checks below find. A bad check still fails the run and alerts.
-        page = github_release(github_token, version, notes + deb_note(deb, deb_sha))
+        page = github_release(github_token, version,
+                              notes + deb_note(deb, deb_sha) + dashboard_note(dashboard))
         print("released:", page["html_url"], flush=True)
         problems = []
         try:
             asset = upload_asset(github_token, page, deb)
             verify_asset(asset, deb_sha, deb.stat().st_size)
             print(f"attached {deb.name}", flush=True)
+        except ReleaseError as e:
+            problems.append(str(e))
+        try:
+            data = dashboard.read_bytes()
+            asset = upload_asset(github_token, page, dashboard, "application/json")
+            verify_asset(asset, hashlib.sha256(data).hexdigest(), len(data), dashboard.name)
+            print(f"attached {dashboard.name}", flush=True)
         except ReleaseError as e:
             problems.append(str(e))
         verify_pypi(files, version)
