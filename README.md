@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.8.0-blue)
+![Version](https://img.shields.io/badge/version-5.8.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.0/spark-smi_5.8.0_all.deb
-sudo apt install ./spark-smi_5.8.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.1/spark-smi_5.8.1_all.deb
+sudo apt install ./spark-smi_5.8.1_all.deb
 spark-smi -l
 ```
 
@@ -428,8 +428,12 @@ then NIC rows collapse into a single summary line. Page 2 measures what is
 left for THERMALS and fits it: more sensors per row first, then without the
 duplicate Zone-A… group (once the spbm driver names its own sensors), then
 without bars, then PCIE LINKS lists only links below full speed, then
-POWER RAILS shows only its main rails. If that is still too tall, a last
-line says how many sensors are hidden.
+POWER RAILS shows only its main rails, and a last line says how many
+sensors are hidden. On a terminal shorter still, the GPU panels drop
+their STATE and PROCS rows (and THROTTLE while nothing throttles), then
+PCIE LINKS goes, then THERMALS and NVME SMART, and last whole panels from
+the bottom. A row names whatever was left out, and the footer always
+stays on screen.
 
 Bar rendering itself has a separate three-tier auto-detection (sub-cell
 `eighths` resolution on UTF-8 terminals, whole-cell `blocks` on framebuffer
@@ -1060,8 +1064,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.0/spark-smi_5.8.0_all.deb
-sudo apt install ./spark-smi_5.8.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.1/spark-smi_5.8.1_all.deb
+sudo apt install ./spark-smi_5.8.1_all.deb
 spark-smi -l
 ```
 

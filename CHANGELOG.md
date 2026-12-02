@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.8.1] — 2026-12-02
+
+### Fixed
+
+- **Page 2 no longer runs off a short terminal.** On a node with two GPUs,
+  four NIC ports and the spbm driver, a terminal shorter than about 38 rows
+  cut off the bottom of page 2, footer included. Now, as rows run out, the
+  GPU panels drop their STATE and PROCS rows (and THROTTLE while nothing
+  throttles), then PCIE LINKS goes, then THERMALS and NVME SMART, and last
+  whole panels from the bottom. A row names what was left out. The rows
+  that hold the power and clock knobs always stay. (#20)
+
+**Config changes:** Nothing to do.
+
 ## [5.8.0] — 2026-12-02
 
 ### Added
@@ -687,6 +701,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.8.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.1
 [5.8.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.0
 [5.7.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.1
 [5.7.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.0

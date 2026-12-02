@@ -352,7 +352,11 @@ memory legend row → NIC rows collapse to one summary line. `build_page2`
 measures instead (#17): `_page2_thermal_fit` gives THERMALS the rows the
 other panels leave and picks more entries per row → no Zone-A.. duplicates
 (spbm only) → no bars → PCIE LINKS problem rows only → POWER RAILS
-essentials → a "+N more sensors" row. The other way,
+essentials → a "+N more sensors" row. Shorter still (#20), build_page2
+rebuilds with compact GPU panels (`_build_gpu_detail_panel(compact=True)`:
+no STATE/PROCS, THROTTLE only while throttling) → no PCIE LINKS → no
+THERMALS/NVME SMART → `_page2_drop_tail` (whole panels from the bottom);
+`_page2_note_hidden` names what went. The other way,
 spare height opens mirrored history rows (`term.mirror_chart`, 4 rows each,
 `pages.MIRROR_ROWS`): NICs first, then disks (needs rx/tx_history and
 read/write_history, which `State.sample` keeps; snapshot only with --warmup).
