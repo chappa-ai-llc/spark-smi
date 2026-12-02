@@ -211,7 +211,8 @@ spark_smi/
                   build_page1_dense (pages.build_page1 | pages.build_page2
                   in two equal columns, whole panels dropped to fit, the
                   right column's last full-width panels moved under the
-                  left). _dials(pins) follows settings.json's "dials" ids
+                  left; rows left above the footer become HISTORY chart
+                  panels, _dense_series/_dense_history, #19). _dials(pins) follows settings.json's "dials" ids
                   (dial_id_ok).
   clusterpage.py  Page 3's big layout (#14 step 3, 5.3 for ultrawide/4K):
                   build_page3_large() at bigpage.layout_for() large/xl, up

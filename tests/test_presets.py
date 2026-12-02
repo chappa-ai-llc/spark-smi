@@ -108,17 +108,61 @@ class Page1PresetTest(Eighths):
         xs = {p.x for p in b if p.kind == "top"}
         self.assertGreaterEqual(len(xs), 2)
         for p in b[1:-1]:
-            self.assertLessEqual(p.y + p.total_height, 66, p.title)
+            # the bottom border sits on y + total_height, above the footer
+            self.assertLessEqual(p.y + p.total_height, 65, p.title)
         self.fills(b, 240, 67)
+
+    def test_dense_fills_the_spare_rows_with_history(self):
+        s = sample()
+        for h in (45, 67, 90):
+            b = bigpage.build_page1_large(s, 240, h, 0, "large", preset="dense")
+            hist = [p for p in b if titles([p]) == ["HISTORY"]]
+            self.assertTrue(hist, h)
+            for p in hist:
+                self.assertEqual(p.y + p.total_height, h - 2, (h, p.x))
+            labels = [segs[0][1] for p in hist for segs, right in p.rows if right]
+            self.assertEqual(len(labels), len(set(labels)), "each series once")
+            self.assertEqual(len(labels), len(bigpage._dense_series(s, s["long"])))
+            text = "\n".join(self.fills(b, 240, h))
+            self.assertIn("Memory used", text)
+
+    def test_dense_no_history_without_room(self):
+        b = bigpage.build_page1_large(sample(), 240, 30, 0, "large", preset="dense")
+        self.assertNotIn("HISTORY", titles(b))
 
     def test_dense_drops_whole_panels_when_short(self):
         b = bigpage.build_page1_large(sample(), 240, 30, 0, "large", preset="dense")
         for p in b[1:-1]:
-            self.assertLessEqual(p.y + p.total_height, 29)
+            self.assertLessEqual(p.y + p.total_height, 28)
         self.assertFalse(b[1].kind == "mid")
 
     def test_dense_keeps_the_normal_page_on_one_column(self):
         self.assertIsNone(bigpage.build_page1_large(sample(), 160, 60, 0, "tall", preset="dense"))
+
+
+class DenseHistoryTest(Eighths):
+    def series(self, n):
+        return [(f"S{i}", [10, 20, 30], 100, "100%", "{:.0f}%".format) for i in range(n)]
+
+    def test_fills_its_rows_exactly(self):
+        for rows in (6, 7, 13, 30):
+            p = bigpage._dense_history(5, 0, 100, rows, self.series(3), 300)
+            self.assertEqual(p.total_height, rows, rows)
+
+    def test_as_many_charts_as_fit(self):
+        p = bigpage._dense_history(5, 0, 100, 14, self.series(5), 300)   # 2 + 3 × (1 + 3)
+        labels = [segs[0][1] for segs, right in p.rows if right]
+        self.assertEqual(labels, ["S0", "S1", "S2"])
+        self.assertIsNone(bigpage._dense_history(5, 0, 100, 5, self.series(2), 300))
+        self.assertIsNone(bigpage._dense_history(5, 0, 100, 30, [], 300))
+
+    def test_series_follow_the_sensors(self):
+        s = sample()
+        names = [t for t, *_ in bigpage._dense_series(s, s["long"])]
+        self.assertEqual(names[0].split()[:2], ["GPU", "0"])
+        self.assertIn("Memory used", names)
+        bare = {"cpu": {"clusters": []}, "gpus": [], "mem": {}}
+        self.assertEqual(bigpage._dense_series(bare, {}), [])
 
 
 class Page3ViewTest(Eighths):
