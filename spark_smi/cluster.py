@@ -28,13 +28,14 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+from . import metrics
 from . import node
 from . import tasks
 
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.8.1"
+    VERSION = "5.9.0"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -178,17 +179,33 @@ class _SampleCache:
     def __init__(self, state):
         self.state = state
         self.lock = threading.Lock()
+        self._payload = None
         self._body = None
+        self._metrics = None
         self._ts = 0.0
+
+    def _fresh(self):
+        # under self.lock: one sample serves /sample and /metrics alike
+        now = time.time()
+        if self._payload is None or now - self._ts >= CACHE_TTL:
+            self._payload = build_json_payload(self.state)
+            self._body = self._metrics = None
+            self._ts = now
 
     def get(self):
         with self.lock:
-            now = time.time()
-            if self._body is None or now - self._ts >= CACHE_TTL:
-                payload = build_json_payload(self.state)
-                self._body = dumps(payload).encode("utf-8")
-                self._ts = now
+            self._fresh()
+            if self._body is None:
+                self._body = dumps(self._payload).encode("utf-8")
             return self._body
+
+    def metrics(self):
+        """GET /metrics's body: the same sample in Prometheus text."""
+        with self.lock:
+            self._fresh()
+            if self._metrics is None:
+                self._metrics = metrics.render(self._payload).encode("utf-8")
+            return self._metrics
 
 
 def _make_handler(cache, token, verbose):
@@ -201,16 +218,25 @@ def _make_handler(cache, token, verbose):
                 print(f"{self.address_string()} - {fmt % args}", file=sys.stderr)
 
         def _authorized(self):
+            # X-Spark-Token (cluster polls) or "Authorization: Bearer"
+            # (what Prometheus sends from its credentials_file)
             if not token:
                 return True
             got = self.headers.get("X-Spark-Token", "")
-            return hmac.compare_digest(got, token)
+            auth = self.headers.get("Authorization", "")
+            if not got and auth[:7].lower() == "bearer ":
+                got = auth[7:].strip()
+            return hmac.compare_digest(got.encode("utf-8"), token.encode("utf-8"))
 
         def _send_json(self, code, obj_or_bytes):
             body = obj_or_bytes if isinstance(obj_or_bytes, bytes) else dumps(obj_or_bytes).encode("utf-8")
+            self._send(code, body, "application/json")
+
+        def _send(self, code, body, content_type):
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             try:
                 self.wfile.write(body)
@@ -228,6 +254,12 @@ def _make_handler(cache, token, verbose):
                         self._send_json(403, {"error": "forbidden"})
                         return
                     self._send_json(200, cache.get())
+                    return
+                if path == "/metrics":
+                    if not self._authorized():
+                        self._send_json(403, {"error": "forbidden"})
+                        return
+                    self._send(200, cache.metrics(), metrics.CONTENT_TYPE)
                     return
                 self._send_json(404, {"error": "not found"})
             except Exception:
@@ -282,9 +314,10 @@ def read_token(environ=None):
 
 def run_server(state, port=DEFAULT_PORT, verbose=False, host="", token=None,
                token_source=None):
-    """Blocks serving GET /sample + /healthz until Ctrl-C. Read-only: any
+    """Blocks serving GET /sample, /metrics + /healthz until Ctrl-C. Read-only: any
     other method/path gets 404/405. Optional shared-secret auth: `token`
-    from read_token() (header X-Spark-Token, constant-time compare -> 403
+    from read_token() (header X-Spark-Token or "Authorization: Bearer",
+    constant-time compare -> 403
     when set and missing/wrong). Logs one line per request to stderr only
     when `verbose` (--serve-verbose)."""
     cache = _SampleCache(state)
