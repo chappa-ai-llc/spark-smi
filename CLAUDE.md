@@ -21,6 +21,7 @@ python spark-smi.py --serve       # read-only sample agent on :8817 (GET /sample
 python spark-smi.py --serve --share-tasks  # + GPU process list (token required; --share-args adds cmdlines)
 python spark-smi.py -l --cluster a,b,c   # pages 3 (fleet) and 4 (fabric tests) need this
 python spark-smi.py --json        # one sample as JSON to stdout, then exit
+python spark-smi.py --metrics     # one sample as Prometheus text (also GET /metrics on --serve)
 python spark-smi.py --version     # print the version; unknown options exit 1 (#15)
 python spark-smi.py --page 2 --size 130 --warmup 5 --shot p2.svg   # page as SVG
 ```
@@ -28,7 +29,7 @@ python spark-smi.py --page 2 --size 130 --warmup 5 --shot p2.svg   # page as SVG
 The monitor's rendering has no tests and no linter is configured — verification is by
 rendering against real hardware over ssh (see `scratchpad/`, gitignored, for
 the deploy/record helpers). Unit tests cover the release script and a few
-pure pieces (cluster token reader, node names, the network counter rules,
+pure pieces (cluster token reader, node names, Prometheus metrics, the network counter rules,
 the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
 page 5's session grouping and confirm gate, page 5's remote tasks (wire cut, merge, read-only gates), page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
@@ -140,9 +141,9 @@ spark_smi/
                   that ever writes hardware, and only after KnobUI.confirm_yes().
   cluster.py      Cluster mode: the to_wire/from_wire sample codec (psutil
                   named tuples don't survive JSON), the read-only --serve
-                  HTTP agent (GET /sample, GET /healthz, optional
-                  token from read_token(): $SPARK_SMI_TOKEN_FILE, else
-                  $SPARK_SMI_TOKEN), and ClusterAggregator — a background
+                  HTTP agent (GET /sample, GET /metrics, GET /healthz,
+                  optional token from read_token(): $SPARK_SMI_TOKEN_FILE,
+                  else $SPARK_SMI_TOKEN; X-Spark-Token or Bearer), and ClusterAggregator — a background
                   poller the render loop never blocks on. Also local-domain
                   inference (reverse-PTR first) so short cluster hostnames
                   resolve. NodeHistory: each member's long history (CPU,
@@ -154,6 +155,10 @@ spark_smi/
                   payload's "tasks" key, {"shared": False} unless
                   --share-tasks (state.share_tasks), then tasks.wire_tree().
                   Has NO code path that writes anything.
+  metrics.py      Prometheus text of a wire payload (render()): --metrics
+                  and --serve's GET /metrics (cluster._SampleCache.metrics).
+                  Gauges in base units; no sensor, no series; never any
+                  process info. Stdlib only.
   color.py        Colour maths: xterm-256 RGB, OKLab mix, WCAG contrast,
                   nearest xterm colour under a contrast floor. Stdlib only.
   shot.py         SVG pictures of a VirtualCurses grid (--shot, live `S`):

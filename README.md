@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.8.1-blue)
+![Version](https://img.shields.io/badge/version-5.9.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.1/spark-smi_5.8.1_all.deb
-sudo apt install ./spark-smi_5.8.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.9.0/spark-smi_5.9.0_all.deb
+sudo apt install ./spark-smi_5.9.0_all.deb
 spark-smi -l
 ```
 
@@ -657,10 +657,15 @@ spark-smi [options]
                    with the heat grid under it) or heat (the heat grid
                    alone). The `v` key cycles it live; remembered
   --json           print one sample as JSON (+ node/model/version/ts) and exit
+  --metrics        print one sample in Prometheus text format and exit (for
+                   node_exporter's textfile collector). Takes about a
+                   second, so rates cover one second
   --serve [PORT]   read-only HTTP sample server (default port 8817);
-                   GET /sample, GET /healthz. A token in the file named by
-                   $SPARK_SMI_TOKEN_FILE (or, older setups, $SPARK_SMI_TOKEN)
-                   is required as the X-Spark-Token header on /sample
+                   GET /sample, GET /metrics (Prometheus), GET /healthz. A
+                   token in the file named by $SPARK_SMI_TOKEN_FILE (or,
+                   older setups, $SPARK_SMI_TOKEN) is required on /sample
+                   and /metrics, as the X-Spark-Token header or as
+                   "Authorization: Bearer"
   --serve-verbose  log one line per request to stderr (--serve only)
   --share-tasks    with --serve or --json: add this node's GPU processes
                    (session, user, numbers; no command lines) to the
@@ -694,7 +699,7 @@ Point one `spark-smi` at several nodes and page 3 turns into a fleet view:
 
 ```bash
 # on each node you want to monitor from elsewhere:
-spark-smi --serve                      # serves GET /sample + /healthz on :8817
+spark-smi --serve                      # serves GET /sample, /metrics + /healthz on :8817
 
 # on the node you're watching from:
 spark-smi -l --cluster node-1,node-2,node-3,node-4
@@ -821,6 +826,56 @@ SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token spark-smi --serve --share-tasks
 - Viewers see the processes read-only, and the sample is taken at most
   once a second however many viewers poll.
 - An agent older than 5.6 cannot share; page 5 names its version.
+
+### Prometheus and Grafana
+
+The agent also serves `GET /metrics` in Prometheus text format, from the
+same sample as `/sample`. It needs the same token, and Prometheus sends it
+from a file as `Authorization: Bearer`:
+
+```yaml
+scrape_configs:
+  - job_name: spark-smi
+    scrape_interval: 15s
+    authorization:
+      credentials_file: /etc/prometheus/spark-smi-token   # same token as the agents
+    static_configs:
+      - targets: ["node-1:8817", "node-2:8817"]
+```
+
+Without an agent, `spark-smi --metrics` prints one sample and exits, for
+node_exporter's textfile collector. Write to a temporary file and rename
+it, so node_exporter never reads half a file:
+
+```bash
+spark-smi --metrics > /var/lib/node_exporter/textfile/spark_smi.prom.tmp &&
+  mv /var/lib/node_exporter/textfile/spark_smi.prom.tmp /var/lib/node_exporter/textfile/spark_smi.prom
+```
+
+Every metric starts with `spark_smi_`, is a gauge, and uses base units:
+bytes, hertz, watts, degrees Celsius, and ratios from 0 to 1.
+
+| Family | Labels |
+|---|---|
+| `info` (always 1) | `node`, `version`, `model` |
+| `cpu_cluster_utilization_ratio`, `cpu_cluster_frequency_hertz` | `cluster` |
+| `cpu_core_utilization_ratio` | `core` |
+| `cpu_temperature_celsius`, `load_average` | `period` (load only) |
+| `memory_{total,available,used,cached}_bytes`, `swap_{total,used}_bytes`, `memory_gpu_allocated_bytes` | |
+| `gpu_utilization_ratio`, `gpu_temperature_celsius`, `gpu_power_watts`, `gpu_power_limit_watts`, `gpu_memory_{used,total}_bytes`, `gpu_fan_ratio` | `gpu`, `name` |
+| `gpu_clock_hertz` | `gpu`, `name`, `clock` (sm, memory, video) |
+| `gpu_pcie_bytes_per_second` | `gpu`, `name`, `direction` |
+| `gpu_throttled` (0 or 1) | `gpu`, `name`, `reason` |
+| `network_up`, `network_speed_bits_per_second`, `network_{receive,transmit}_bits_per_second` | `interface`, `hardware` |
+| `disk_{read,write}_bytes_per_second`, `disk_temperature_celsius`, `disk_used_ratio` | `device`, `model` |
+| `sensor_temperature_celsius` | `source`, `sensor` |
+| `power_rail_watts`, `power_rail_cap_watts` (spbm) | `rail` |
+
+- As on the screen, a missing sensor exports nothing, never a 0.
+- The rates come from the agent's own counters (RDMA included where
+  counted), so use them as they are; don't wrap them in `rate()`.
+- Process names and command lines are never exported, even with
+  `--share-tasks`.
 
 ---
 
@@ -1064,8 +1119,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.1/spark-smi_5.8.1_all.deb
-sudo apt install ./spark-smi_5.8.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.9.0/spark-smi_5.9.0_all.deb
+sudo apt install ./spark-smi_5.9.0_all.deb
 spark-smi -l
 ```
 
@@ -1282,7 +1337,6 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 
 ## Roadmap
 
-- [ ] **REST API / Prometheus Exporter** — Expose a lightweight JSON HTTP endpoint for Grafana and Prometheus integration
 - [ ] **CSV Logging Mode** — `--csv` flag to pipe raw metrics to stdout or file for external processing
 - [X] **PyPI Package** — `pip install spark-smi` one-liner install
 - [X] **Capability-driven universal detection** — CPU/GPU/NIC/storage/thermal topology discovered at runtime, not hardcoded to one machine
@@ -1295,6 +1349,7 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 - [X] **Big-screen fabric page** — a tall per-rail chart, every node's fabric traffic and the run history on page 4 (5.5)
 - [X] **Other nodes' GPU tasks** — page 5 lists other nodes' GPU processes read-only, opt-in on each agent (`--share-tasks`), command lines only with `--share-args` (5.6)
 - [X] **Layout presets** — `L` presets (graphs, dials, dense), page 3 views (`v`) and pinned dials in the settings file (5.7)
+- [X] **REST API / Prometheus exporter** — the agent's JSON `/sample` and a Prometheus `/metrics`, behind the same token; `--metrics` for node_exporter's textfile collector (5.9)
 
 ---
 

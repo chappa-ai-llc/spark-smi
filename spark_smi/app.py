@@ -19,6 +19,7 @@ from . import collectors
 from . import fabpage
 from . import fabtest
 from . import knobs
+from . import metrics
 from . import node
 from . import pages
 from . import panels
@@ -30,7 +31,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.8.1"
+    VERSION = "5.9.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -86,10 +87,15 @@ Usage: spark-smi [options]
                    with the heat grid under it) or heat (the heat grid
                    alone). The `v` key cycles it live; remembered
   --json           print one sample as JSON (+ node/model/version/ts) and exit
+  --metrics        print one sample in Prometheus text format and exit (for
+                   node_exporter's textfile collector). Takes about a
+                   second, so rates cover one second
   --serve [PORT]   read-only HTTP sample server (default port {cluster.DEFAULT_PORT});
-                   GET /sample, GET /healthz. A token in the file named by
-                   $SPARK_SMI_TOKEN_FILE (or, older setups, $SPARK_SMI_TOKEN)
-                   is required as the X-Spark-Token header on /sample
+                   GET /sample, GET /metrics (Prometheus), GET /healthz. A
+                   token in the file named by $SPARK_SMI_TOKEN_FILE (or,
+                   older setups, $SPARK_SMI_TOKEN) is required on /sample
+                   and /metrics, as the X-Spark-Token header or as
+                   "Authorization: Bearer"
   --serve-verbose  log one line per request to stderr (--serve only)
   --share-tasks    with --serve or --json: add this node's GPU processes
                    (session, user, numbers; no command lines) to the
@@ -179,7 +185,7 @@ def _pcie_stuck_from_history(history, gen_max):
 
 def _parse_args(argv):
     opts = {"loop": False, "rate": DEFAULT_REFRESH_RATE, "help": False, "page": 1,
-            "theme": None, "theme_list": False, "json": False, "serve": None,
+            "theme": None, "theme_list": False, "json": False, "metrics": False, "serve": None,
             "serve_verbose": False, "share_tasks": False, "share_args": False,
             "cluster": _UNSET, "node_name": None,
             "shot": None, "size": None, "warmup": 0.0, "background": None,
@@ -215,6 +221,8 @@ def _parse_args(argv):
             opts["theme_list"] = True
         elif a == "--json":
             opts["json"] = True
+        elif a == "--metrics":
+            opts["metrics"] = True
         elif a == "--serve":
             opts["serve"] = cluster.DEFAULT_PORT
             if i + 1 < len(argv) and argv[i + 1].isdigit():
@@ -1661,7 +1669,8 @@ def main():
     elif problems:
         more = f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""
         state.settings_note = f"settings.json: {problems[0]}{more}, default used ({settings_path()})"
-    if state.settings_note and not opts["loop"] and not (opts["json"] or opts["serve"] is not None):
+    if state.settings_note and not opts["loop"] and not (opts["json"] or opts["metrics"]
+                                                          or opts["serve"] is not None):
         print(f"spark-smi: {state.settings_note}", file=sys.stderr)
 
     # --json: print one sample (+ node metadata) and exit -- the same wire
@@ -1673,7 +1682,16 @@ def main():
         print(cluster.dumps(payload))
         return
 
-    # --serve: block forever answering GET /sample + /healthz. Never reaches
+    # --metrics: the same sample as Prometheus text. One throwaway sample
+    # first, so the rates cover a second rather than the few milliseconds
+    # since the collectors started.
+    if opts["metrics"]:
+        state.sample()
+        time.sleep(1.0)
+        sys.stdout.write(metrics.render(cluster.build_json_payload(state)))
+        return
+
+    # --serve: block forever answering GET /sample, /metrics + /healthz. Never reaches
     # the render paths below -- this process IS the server, nothing else.
     if opts["serve"] is not None:
         token, source = _token_or_exit("--serve")

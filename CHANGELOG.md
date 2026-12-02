@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.9.0] — 2026-12-02
+
+### Added
+
+- **Prometheus metrics, for Grafana dashboards and alerts.** The agent
+  (`--serve`) now also answers `GET /metrics` in Prometheus text format:
+  CPU clusters and cores, memory, each GPU (load, temperature, power and
+  limit, memory, clocks, fan, PCIe, throttle reasons), each network port,
+  disks, every temperature sensor and the spbm power rails. It needs the
+  same token as `/sample`, and accepts it as `Authorization: Bearer`,
+  which is what Prometheus sends from a `credentials_file`. Without an
+  agent, `spark-smi --metrics` prints one sample for node_exporter's
+  textfile collector. A missing sensor exports nothing, never a 0.
+  Process names and command lines are never exported. The README has a
+  scrape config and the list of metrics.
+
+### Security
+
+- The agent compares the token as bytes, so a header with non-ASCII
+  characters gets 403 instead of an error. Its responses now carry
+  `Cache-Control: no-store`.
+
+**Config changes:** Nothing to do. To scrape with Prometheus, add the
+scrape job from the README's "Prometheus and Grafana" section, with the
+agents' token in its `credentials_file`.
+
 ## [5.8.1] — 2026-12-02
 
 ### Fixed
@@ -701,6 +727,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.9.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.9.0
 [5.8.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.1
 [5.8.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.0
 [5.7.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.1

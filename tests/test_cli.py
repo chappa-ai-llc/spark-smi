@@ -24,7 +24,7 @@ def run_main(argv):
 
 class ParseTest(unittest.TestCase):
     def test_known_options_leave_nothing_unknown(self):
-        argv = ["-l", "-n", "2", "--page", "3", "--theme", "nord", "--json", "--serve", "8817",
+        argv = ["-l", "-n", "2", "--page", "3", "--theme", "nord", "--json", "--metrics", "--serve", "8817",
                 "--serve-verbose", "--node-name", "node-1", "--cluster", "a,b", "--background", "dark",
                 "--shot", "p.svg", "--size", "240x67", "--warmup", "5", "--graphs", "large",
                 "--history", "10m", "--ascii", "--themes", "-h", "-V"]
@@ -54,6 +54,12 @@ class MainTest(unittest.TestCase):
         code, _, err = run_main(["overview"])
         self.assertEqual(code, 1)
         self.assertIn("unexpected argument 'overview'", err)
+
+    def test_metrics_prints_prometheus_text(self):
+        code, out, _ = run_main(["--metrics"])
+        self.assertIn(code, (0, None))
+        self.assertTrue(out.startswith("# HELP spark_smi_info "), out[:80])
+        self.assertIn(f'version="{VERSION}"', out)
 
     def test_help_lists_version(self):
         self.assertIn("-V, --version", app.HELP_TEXT)
