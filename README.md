@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.7.1-blue)
+![Version](https://img.shields.io/badge/version-5.8.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.7.1/spark-smi_5.7.1_all.deb
-sudo apt install ./spark-smi_5.7.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.0/spark-smi_5.8.0_all.deb
+sudo apt install ./spark-smi_5.8.0_all.deb
 spark-smi -l
 ```
 
@@ -218,7 +218,12 @@ remembers your last `g` and `+`/`-` choice in
 - **dense** (page 1): today's panels in two columns: page 1's on the left,
   page 2's (GPU detail, NIC ports, PCIE LINKS, THERMALS, POWER RAILS,
   NVME SMART) on the right, read-only. A panel that does not fit is left
-  out whole. Best on a wide terminal that is not very tall.
+  out whole. Rows a column leaves free above the footer become a
+  HISTORY panel: charts for each GPU's load, each CPU cluster, memory,
+  each GPU's power and the system's input power, as many as fit, over the
+  `+`/`-` history span.
+
+![Page 1's dense layout at 240×67](https://raw.githubusercontent.com/chappa-ai-llc/spark-smi/main/screenshots/page1-dense.png)
 
 To choose page 1's dials and their order, add a `"dials"` list to the
 settings file. spark-smi keeps it when it saves your key choices:
@@ -1055,8 +1060,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.7.1/spark-smi_5.7.1_all.deb
-sudo apt install ./spark-smi_5.7.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.8.0/spark-smi_5.8.0_all.deb
+sudo apt install ./spark-smi_5.8.0_all.deb
 spark-smi -l
 ```
 

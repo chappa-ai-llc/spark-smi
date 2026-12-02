@@ -634,14 +634,14 @@ def build_page1_large(state, width, height, x0=0, layout="large", history=None, 
     "dials" list."""
     if term.BAR_STYLE != "eighths":
         return None
-    if preset == "dense":
-        return build_page1_dense(state, width, height, x0, layout, theme_toast=theme_toast, remote=remote,
-                                 cluster_tabs=cluster_tabs, has_perf=has_perf)
     span = history or DEFAULT_HISTORY.get(layout, 300)
     try:
         _RATE[0] = float(state.get("rate") or 1.0)
     except Exception:
         _RATE[0] = 1.0
+    if preset == "dense":
+        return build_page1_dense(state, width, height, x0, layout, theme_toast=theme_toast, remote=remote,
+                                 cluster_tabs=cluster_tabs, has_perf=has_perf, history=span)
     header_kw = {"cluster_tabs": cluster_tabs, "remote": remote, "has_perf": has_perf}
     rate = state.get("rate", 1.0)
     footer_kw = {"driver": state.get("driver", "Unknown"), "cuda": state.get("cuda", "Unknown"), "rate": rate,
@@ -733,11 +733,12 @@ DENSE_GAP = 2
 
 def _fit_column(built, height):
     """A page builder's panels without its header and footer, trimmed from
-    the end until the last one ends above the footer row. Whole panels go,
+    the end until the last one's bottom border is above the footer row. Whole panels go,
     never half of one, and a dropped 'top' panel takes its 'mid' panels
     with it."""
     body = [p for p in built[1:-1] if p.kind != "plain"]
-    while body and body[-1].y + body[-1].total_height > height - 1:
+    # the bottom border is drawn on row y + total_height: above the footer
+    while body and body[-1].y + body[-1].total_height > height - 2:
         last = body.pop()
         while last.kind == "mid" and body:
             last = body.pop()
@@ -745,10 +746,11 @@ def _fit_column(built, height):
 
 
 def build_page1_dense(state, width, height, x0=0, layout="large", theme_toast=None, remote=None,
-                      cluster_tabs=False, has_perf=False):
+                      cluster_tabs=False, has_perf=False, history=None):
     """The dense preset: today's page 1 panels in the left column and
     page 2's (GPU detail, NIC ports, THERMALS, POWER RAILS, PCIE LINKS,
-    NVME SMART) in the right, read-only. None on the one-column layout,
+    NVME SMART) in the right, read-only. Rows a column leaves above the
+    footer become a HISTORY panel (#19). None on the one-column layout,
     which keeps the normal page."""
     if layout not in ("large", "xl"):
         return None
@@ -776,8 +778,91 @@ def build_page1_dense(state, width, height, x0=0, layout="large", theme_toast=No
         p.x, p.y = x0, y
         y += p.total_height + 1
     out += left + moved + right
+    # spare rows under either column: history charts, each series once,
+    # shared between the columns by the rows each has spare
+    series = _dense_series(state, state.get("long"))
+    right_end = max((p.y + p.total_height + 1 for p in right), default=1)
+    spans = [(x0, y, height - 2 - y), (right_x, right_end, height - 2 - right_end)]
+    caps = [max(0, (rows - 2) // (1 + DENSE_CHART_MIN)) for _, _, rows in spans]
+    take = min(caps[0], len(series))
+    if caps[1] and take + caps[1] > len(series) and take:
+        # more room than charts: split them by spare rows, at least one each
+        share = round(len(series) * spans[0][2] / (spans[0][2] + spans[1][2]))
+        take = max(1, min(take, share, len(series) - 1))
+    for (cx, cy, rows), part in zip(spans, (series[:take], series[take:])):
+        hp = _dense_history(cy, cx, col_w, rows, part, history or DEFAULT_HISTORY["large"])
+        if hp is not None:
+            out.append(hp)
     out.append(pages._build_footer(x0, width, height - 1, state.get("driver", "Unknown"),
                                    state.get("cuda", "Unknown"), state.get("rate", 1.0),
                                    (state.get("caps") or {}).get("has_nvml", False),
                                    knob_ui={"toast": theme_toast} if theme_toast else None))
     return out
+
+
+DENSE_CHART_MIN = 3      # chart rows: fewer reads as noise
+
+
+def _dense_series(state, long):
+    """The charts the dense preset's HISTORY panel may draw, in the order
+    they are given rows: each GPU's load, each CPU cluster, memory, then
+    each GPU's power, then the system's input power. (title, values,
+    y_max, top label, value format)."""
+    long = long or {}
+    pct = "{:.0f}%".format
+    out = []
+    gpus = state.get("gpus") or []
+    lg, lp = long.get("gpu") or {}, long.get("gpu_pwr") or {}
+    for i, g in enumerate(gpus):
+        hist = lg.get(g.get("id")) or g.get("history")
+        if hist is not None:
+            out.append((f"GPU {i} {_short_gpu_name(g.get('name'))} load", list(hist), 100, "100%", pct))
+    long_cpu = long.get("cpu") or []
+    for i, cl in enumerate((state.get("cpu") or {}).get("clusters") or []):
+        hist = long_cpu[i] if i < len(long_cpu) and long_cpu[i] else cl.get("history")
+        if hist is not None:
+            out.append((f"{cl.get('label', 'CPU')} load", list(hist), 100, "100%", pct))
+    hist = long.get("mem") or (state.get("mem") or {}).get("history")
+    if hist:
+        out.append(("Memory used", list(hist), 100, "100%", pct))
+    for i, g in enumerate(gpus):
+        phist = lp.get(g.get("id")) or []
+        if len(phist) >= 2:
+            limit = (g.get("power_limit_mw") or 0) / 1000 or max(phist) * 1.1 or 1
+            out.append((f"GPU {i} power", list(phist), limit, f"{limit:.0f}W", _fmt_watts))
+    rails = {r.get("label"): r for r in state.get("power_rails") or []}
+    lr = long.get("rail") or {}
+    for key in ("dc_input", "sys_total"):
+        hist = lr.get(key) or []
+        if key in rails and len(hist) >= 2:
+            cap = (rails.get("syspl1") or {}).get("cap_w") or max(hist) * 1.1 or 1
+            out.append(("System power", list(hist), cap, f"{cap:.0f}W", _fmt_watts))
+            break
+    return out
+
+
+def _dense_history(y, x0, w, rows, series, span):
+    """A HISTORY panel (or None) for `rows` rows from row `y`, bottom
+    border included: as many of `series` as fit at DENSE_CHART_MIN rows,
+    each under its own label row, sharing one time axis; the spare rows
+    grow them evenly, the first ones first, so the panel fills `rows`."""
+    per = 1 + DENSE_CHART_MIN
+    n = min(len(series), max(0, (rows - 2) // per))
+    if n < 1:
+        return None
+    spare = rows - 2 - n * per
+    heights = [DENSE_CHART_MIN + spare // n + (1 if i < spare % n else 0) for i in range(n)]
+    inner = w - 2
+    p = panels.Panel(y, x0, w, title=[("HISTORY", 9)],
+                     title_right=[("last ", 6), (term.fmt_span(span), 3)], kind="top")
+    for (title, values, y_max, top, fmt), h in zip(series, heights):
+        win = _window(values, span)
+        nums = [float(v or 0) for v in win] or [0.0]
+        p.add_row(_row(1, [(title, 3)]),
+                  right=[("now ", 6), (fmt(nums[-1]), 3), ("  peak ", 6), (fmt(max(nums)), 3),
+                         ("  avg ", 6), (fmt(sum(nums) / len(nums)), 3)])
+        labels = {0: top, h - 1: "0"}
+        for r in _chart_rows(win, inner - 1, h, y_max, span, labels, False):
+            p.add_row(r)
+    p.add_row(_axis_row(inner - 1, span, False))
+    return p

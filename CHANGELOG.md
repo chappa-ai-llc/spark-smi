@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.8.0] — 2026-12-02
+
+### Added
+
+- **The dense layout fills a tall screen.** On a tall terminal the `dense`
+  preset (`L` on page 1) used to leave the bottom of a column empty: about
+  18 of 67 rows on a DGX Spark at 240×67. Those rows now hold a HISTORY
+  panel with charts and axes for each GPU's load, each CPU cluster,
+  memory, each GPU's power and the system's input power. It shows as many
+  as fit, spread over both columns with each chart shown once, and it
+  follows the `+`/`-` history span. (#19)
+- A README picture of the dense layout.
+
+### Fixed
+
+- In the dense layout, a panel trimmed to fit could put its bottom border
+  on the footer row. It now always ends above it.
+
+**Config changes:** Nothing to do.
+
 ## [5.7.1] — 2026-12-02
 
 ### Added
@@ -667,6 +687,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.8.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.8.0
 [5.7.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.1
 [5.7.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.7.0
 [5.6.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.6.0
