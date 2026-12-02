@@ -22,6 +22,7 @@ python spark-smi.py --serve --share-tasks  # + GPU process list (token required;
 python spark-smi.py -l --cluster a,b,c   # pages 3 (fleet) and 4 (fabric tests) need this
 python spark-smi.py --json        # one sample as JSON to stdout, then exit
 python spark-smi.py --metrics     # one sample as Prometheus text (also GET /metrics on --serve)
+python spark-smi.py --csv -n 5 run.csv   # a row of the same series every 5s until Ctrl-C (app.run_csv)
 python spark-smi.py --version     # print the version; unknown options exit 1 (#15)
 python spark-smi.py --page 2 --size 130 --warmup 5 --shot p2.svg   # page as SVG
 ```
@@ -156,7 +157,8 @@ spark_smi/
                   --share-tasks (state.share_tasks), then tasks.wire_tree().
                   Has NO code path that writes anything.
   metrics.py      Prometheus text of a wire payload (render()): --metrics
-                  and --serve's GET /metrics (cluster._SampleCache.metrics).
+                  and --serve's GET /metrics (cluster._SampleCache.metrics);
+                  flat() names the same series as --csv's columns.
                   Gauges in base units; no sensor, no series; never any
                   process info. Stdlib only.
   color.py        Colour maths: xterm-256 RGB, OKLab mix, WCAG contrast,

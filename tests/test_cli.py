@@ -24,7 +24,7 @@ def run_main(argv):
 
 class ParseTest(unittest.TestCase):
     def test_known_options_leave_nothing_unknown(self):
-        argv = ["-l", "-n", "2", "--page", "3", "--theme", "nord", "--json", "--metrics", "--serve", "8817",
+        argv = ["-l", "-n", "2", "--page", "3", "--theme", "nord", "--json", "--metrics", "--csv", "log.csv", "--serve", "8817",
                 "--serve-verbose", "--node-name", "node-1", "--cluster", "a,b", "--background", "dark",
                 "--shot", "p.svg", "--size", "240x67", "--warmup", "5", "--graphs", "large",
                 "--history", "10m", "--ascii", "--themes", "-h", "-V"]
