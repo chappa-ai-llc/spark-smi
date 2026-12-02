@@ -428,6 +428,19 @@ class KnobUI:
         self.confirming = False
         self.confirm_text = None
 
+    def limit_to(self, registry, n_gpus):
+        """After a frame is built (#23): the keys work on the knobs the page
+        drew and `tab` cycles the GPU panels it drew. A focus, pending value
+        or armed confirm whose knob left the screen (a resize) is cancelled,
+        and a selected GPU that left it goes back to the first."""
+        self.last_registry = list(registry or [])
+        self.n_gpus = n_gpus
+        if n_gpus > 0 and self.selected_gpu >= n_gpus:
+            self.selected_gpu = 0
+            self.cancel()
+        if self.focus_id is not None and self._by_id(self.last_registry, self.focus_id) is None:
+            self.cancel()
+
     def select_next_gpu(self, n_gpus):
         if n_gpus <= 0:
             return

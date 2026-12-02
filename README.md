@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.10.0-blue)
+![Version](https://img.shields.io/badge/version-5.10.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.0/spark-smi_5.10.0_all.deb
-sudo apt install ./spark-smi_5.10.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.1/spark-smi_5.10.1_all.deb
+sudo apt install ./spark-smi_5.10.1_all.deb
 spark-smi -l
 ```
 
@@ -519,7 +519,7 @@ directory, plus ASIC temperature from the NIC's own hwmon device.
 | `L` | 1 / 3 | Layout preset of the big layouts: auto / graphs / dials / dense; remembered |
 | `v` | 3 | Big cluster page view: map+graphs / map / heat; remembered |
 | `Tab` | 2 | Select GPU (when more than one) |
-| `P` | 2 | Focus/cycle the power-limit knob (GPU limit → PL1 → PL2 → SYSPL1 → SYSPL2, as available) |
+| `P` | 2 | Focus/cycle the power-limit knob (GPU limit → PL1 → PL2 → SYSPL1 → SYSPL2, as available and on screen) |
 | `C` / `M` | 2 | Focus the SM / memory clock-lock knob |
 | `R` | 2 | Arm a clock reset (confirm required) |
 | `X` | 2 | Toggle GPU persistence mode (confirm required) |
@@ -554,7 +554,10 @@ below before running one on a shared cluster.
 
 Knobs only ever appear when they're actually writable for the hardware in
 front of you (see "Power tuning notes"), and applying one always goes through
-an explicit confirm prompt before anything is written. Knobs are always
+an explicit confirm prompt before anything is written. The keys reach only
+knobs the page draws: on a short terminal, a rail row or panel that page 2
+leaves out takes its knobs with it, and a focused knob that a resize hides is
+cancelled. Knobs are always
 local-only: drilling into a remote node's page 2 (cluster mode) shows that
 node's data read-only, with a "knobs are local-only" note in the footer.
 
@@ -1142,8 +1145,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.0/spark-smi_5.10.0_all.deb
-sudo apt install ./spark-smi_5.10.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.10.1/spark-smi_5.10.1_all.deb
+sudo apt install ./spark-smi_5.10.1_all.deb
 spark-smi -l
 ```
 

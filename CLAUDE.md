@@ -463,7 +463,10 @@ that prompt calls `knobs.apply_knob()` — every other key (including wandering
 into a different knob's key) cancels. `apply_knob()` is the sole function
 that shells out to `nvidia-smi` or writes an `spbm` sysfs file, and every
 backend it dispatches to is wrapped in its own try/except so one bad write
-can't take the render loop down.
+can't take the render loop down. After each page-2 frame, `pages.knobs_shown(built,
+registry)` keeps only knobs some drawn panel lists in its `knobs` (and counts
+panels with a `gpu_idx`); `KnobUI.limit_to()` makes that the key registry and
+cancels a focus that left the screen (#23).
 
 ### Other conventions
 

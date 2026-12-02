@@ -309,3 +309,97 @@ class NormalPage2FitTest(unittest.TestCase):
         self.assertIn("RTX 3090", text)
         self.assertIn("5 more links at full speed", text)
         self.assertNotIn("0001:01:00.0", text)
+
+
+class Page2KnobsOnScreenTest(unittest.TestCase):
+    """Page 2's knob keys reach only the knobs the page draws (#23)."""
+
+    REG = [
+        {"id": "gpu:0:power", "kind": "gpu_power", "gpu_id": "0", "gpu_idx": 0, "current": 350.0, "label": "GPU 0 power limit", "unit": "W"},
+        {"id": "gpu:0:clk_sm", "kind": "clk_sm", "gpu_id": "0", "gpu_idx": 0, "current": 1650.0},
+        {"id": "gpu:1:persist", "kind": "persist", "gpu_id": "1", "gpu_idx": 1, "current": 1.0},
+        {"id": "rail:pl1", "kind": "rail_power", "gpu_id": None, "gpu_idx": None, "current": 140.0, "label": "pl1", "unit": "W"},
+        {"id": "rail:pl2", "kind": "rail_power", "gpu_id": None, "gpu_idx": None, "current": 160.0},
+        {"id": "rail:syspl1", "kind": "rail_power", "gpu_id": None, "gpu_idx": None, "current": 231.0},
+    ]
+
+    def setUp(self):
+        self._style = term.BAR_STYLE
+        term.BAR_STYLE = "eighths"
+
+    def tearDown(self):
+        term.BAR_STYLE = self._style
+
+    def _sample(self):
+        s = _sample(long=False)
+        s["power_rails"] = s["power_rails"] + [{"label": "pl2", "watts": 40.0, "cap_w": 160}]
+        return s
+
+    def _shown(self, w, h):
+        from spark_smi import pages
+        tier = pages.tier_for_width(w)
+        cw = pages.content_width(tier, w)
+        ctx = {"registry": self.REG, "selected_gpu": 0, "focus_id": None, "pending": None,
+               "confirming": False, "confirm_text": None, "toast": None}
+        built = pages.build_page2(self._sample(), tier, cw, 0, height=h, knob_ui=ctx)
+        reg, n = pages.knobs_shown(built, self.REG)
+        return built, [k["id"] for k in reg], n
+
+    def test_full_page_shows_every_knob(self):
+        _, ids, n = self._shown(160, None)
+        self.assertEqual(ids, [k["id"] for k in self.REG])
+        self.assertEqual(n, 2)
+
+    def test_essential_rails_leave_out_the_other_caps(self):
+        from spark_smi import pages
+        p = pages._build_power_rails_panel(0, 0, 120, self._sample()["power_rails"], essentials_only=True)
+        self.assertEqual(set(p.knobs), {"rail:pl1", "rail:syspl1"})
+        p = pages._build_power_rails_panel(0, 0, 120, self._sample()["power_rails"])
+        self.assertEqual(set(p.knobs), {"rail:pl1", "rail:pl2", "rail:syspl1"})
+
+    def test_a_short_page_offers_only_what_it_draws(self):
+        from spark_smi import pages
+        for h in range(16, 61):
+            built, ids, n = self._shown(100, h)
+            names = {pages._panel_name(p) for p in built}
+            if "POWER RAILS" not in names:
+                self.assertFalse([i for i in ids if i.startswith("rail:")], h)
+            if "GPU 1" not in names:
+                self.assertNotIn("gpu:1:persist", ids)
+                self.assertEqual(n, 1)
+            footer = repr(built[-1].rows)
+            if not ids:
+                self.assertNotIn("P pwr limit", footer)
+        _, ids, n = self._shown(100, 36)     # POWER RAILS essentials: no pl2
+        self.assertIn("rail:pl1", ids)
+        self.assertNotIn("rail:pl2", ids)
+        _, ids, n = self._shown(100, 24)     # no POWER RAILS at all
+        self.assertFalse([i for i in ids if i.startswith("rail:")])
+        self.assertEqual(n, 2)
+
+    def test_limit_to_cancels_a_hidden_focus(self):
+        from spark_smi import knobs
+        ui = knobs.KnobUI()
+        ui.last_registry = self.REG
+        ui.focus_power_cycle(self.REG)
+        ui.focus_power_cycle(self.REG)
+        self.assertEqual(ui.focus_id, "rail:pl1")
+        ui.enter(self.REG)
+        self.assertTrue(ui.confirming)
+        shown = [k for k in self.REG if not k["id"].startswith("rail:")]
+        ui.limit_to(shown, 2)
+        self.assertIsNone(ui.focus_id)
+        self.assertFalse(ui.confirming)
+        ui.focus_power_cycle(ui.last_registry)
+        ui.focus_power_cycle(ui.last_registry)
+        self.assertEqual(ui.focus_id, "gpu:0:power")    # no rail to cycle on to
+
+    def test_limit_to_moves_a_hidden_gpu_back(self):
+        from spark_smi import knobs
+        ui = knobs.KnobUI()
+        ui.select_next_gpu(2)
+        self.assertEqual(ui.selected_gpu, 1)
+        ui.limit_to(self.REG, 1)
+        self.assertEqual(ui.selected_gpu, 0)
+        ui.select_next_gpu(ui.n_gpus)
+        self.assertEqual(ui.selected_gpu, 0)

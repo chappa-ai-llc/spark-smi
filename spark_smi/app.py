@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.10.0"
+    VERSION = "5.10.1"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -931,6 +931,13 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
                                            has_perf=has_perf)
     except Exception:
         built = []
+
+    if knob_ctx is not None:
+        # keys reach only the knobs this frame draws (#23)
+        try:
+            knob_ui.limit_to(*pages.knobs_shown(built, knob_ui.last_registry))
+        except Exception:
+            knob_ui.limit_to([], 0)
 
     if show_help:
         try:
