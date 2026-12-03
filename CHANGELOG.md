@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.12.0] — 2026-12-03
+
+### Security
+
+- **The agent can serve HTTPS.** Until now `--serve` answered over plain
+  HTTP, so the shared token and the samples crossed the network in clear
+  text. Give it a certificate and key in `$SPARK_SMI_TLS_CERT_FILE` and
+  `$SPARK_SMI_TLS_KEY_FILE` and it serves TLS 1.2 or later. Name agents
+  `https://node-1` in `--cluster`; the certificate is always checked,
+  against the system's CAs or your own CA in `$SPARK_SMI_TLS_CA_FILE`.
+  Prometheus and Alloy scrape it with `scheme: https`. A renewed
+  certificate loads within a minute, with no restart. Where both ends have
+  OpenSSL 3.5 or later, TLS 1.3 uses the hybrid post-quantum key exchange
+  X25519MLKEM768 by itself; a test checks it. Page 3 names TLS failures
+  (`tls cert`, `tls name`, `not tls`). (#25)
+- An agent with a token but no TLS now warns at start that the token
+  crosses the network in clear text.
+- A connection that sits idle is closed after 30 seconds, so a client that
+  connects and sends nothing no longer holds a thread forever.
+- `--cluster` no longer follows a redirect from an agent, which could have
+  carried the token to another address. A redirect shows as `http 30x`.
+
+**Config changes:** Nothing to do; plain `host` entries and agents
+without the new variables stay on HTTP. To turn TLS on, see the README's
+"TLS" section.
+
 ## [5.11.0] — 2026-12-02
 
 ### Added
@@ -774,6 +800,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.12.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.0
 [5.11.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.11.0
 [5.10.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.1
 [5.10.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.0

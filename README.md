@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.11.0-blue)
+![Version](https://img.shields.io/badge/version-5.12.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.11.0/spark-smi_5.11.0_all.deb
-sudo apt install ./spark-smi_5.11.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.0/spark-smi_5.12.0_all.deb
+sudo apt install ./spark-smi_5.12.0_all.deb
 spark-smi -l
 ```
 
@@ -672,7 +672,10 @@ spark-smi [options]
                    token in the file named by $SPARK_SMI_TOKEN_FILE (or,
                    older setups, $SPARK_SMI_TOKEN) is required on /sample
                    and /metrics, as the X-Spark-Token header or as
-                   "Authorization: Bearer"
+                   "Authorization: Bearer". HTTPS when
+                   $SPARK_SMI_TLS_CERT_FILE and $SPARK_SMI_TLS_KEY_FILE
+                   name a PEM certificate and key (a renewal is picked up
+                   within a minute)
   --serve-verbose  log one line per request to stderr (--serve only)
   --share-tasks    with --serve or --json: add this node's GPU processes
                    (session, user, numbers; no command lines) to the
@@ -686,7 +689,10 @@ spark-smi [options]
                    digits, '-' or '_')
   --cluster HOSTS  cluster mode: page 3 shows every node in HOSTS (comma-
                    separated "host"/"host:port"/"ssh:host" entries, or
-                   "@file" -- one entry per line, # comments). Bare
+                   "@file" -- one entry per line, # comments).
+                   "https://host[:port]" polls over TLS, the certificate
+                   checked against the system's CAs or the CA file named
+                   by $SPARK_SMI_TLS_CA_FILE. Bare
                    --cluster (no value) tries ~/.config/spark-smi/cluster
   -h, --help       show this help and exit
   -V, --version    print the version and exit
@@ -738,7 +744,8 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   collected.
 - A shared token, if set, is sent as the `X-Spark-Token` header on every
   poll and required by `--serve` on the polled side. Both ends read it the
-  same way.
+  same way. With TLS (an `https://host` entry, see "TLS" below) it travels
+  encrypted.
 
 ### Topology map
 
@@ -812,6 +819,79 @@ Copy the same file to each node, and set the same variable where you run
   older setups, but other processes of the same user can read it from
   `/proc`. Set one variable, not both.
 
+### TLS
+
+Without TLS, the token and the samples cross the network in clear text,
+and anyone on the path can read the token. Give each agent a certificate
+and key and it serves HTTPS instead:
+
+```bash
+SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token \
+SPARK_SMI_TLS_CERT_FILE=~/.config/spark-smi/tls.crt \
+SPARK_SMI_TLS_KEY_FILE=~/.config/spark-smi/tls.key \
+  spark-smi --serve
+```
+
+Then name the agents with `https://` where you run `--cluster`, and, for a
+private CA, point `$SPARK_SMI_TLS_CA_FILE` at its certificate:
+
+```bash
+SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token \
+SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
+  spark-smi -l --cluster https://node-1,https://node-2
+```
+
+- **Both files, PEM.** The certificate file may hold the chain after the
+  certificate. Set both variables or neither: one alone, or a pair that
+  does not load, stops `--serve` with the reason. It never falls back to
+  clear text.
+- **The name must match.** The certificate must carry the name you poll
+  the agent by. If you list a short name and spark-smi finds it under your
+  local domain, put both names on it (`node-1` and `node-1.example.com`).
+- **The certificate is always checked**, against the system's CAs, or
+  against the CA file alone when `$SPARK_SMI_TLS_CA_FILE` is set. There is
+  no option to skip the check. Page 3 names a failure: `tls cert` (not
+  signed by a CA you trust), `tls name` (wrong name), `not tls` (an
+  `https://` entry for an agent without TLS), `closed (tls?)` (a plain
+  entry for an agent with TLS).
+- **Renewal needs no restart.** The agent looks at both files once a
+  minute and loads a changed pair for new connections. If the new pair does
+  not load (say, half written), it keeps the old one and tries again.
+- **Versions.** TLS 1.2 at least. Where the system's OpenSSL is 3.5 or
+  later on both ends, TLS 1.3 picks the hybrid post-quantum key exchange
+  X25519MLKEM768 by itself. DGX OS 7 (Ubuntu 24.04) has OpenSSL 3.0, which
+  uses X25519.
+- Plain `host` entries and agents without the variables stay on HTTP, as
+  before. An agent with a token but without TLS says so when it starts.
+
+Under systemd, add the files to the unit in "Grafana dashboard" below:
+
+```ini
+LoadCredential=tls.crt:/etc/spark-smi/tls.crt
+LoadCredential=tls.key:/etc/spark-smi/tls.key
+Environment=SPARK_SMI_TLS_CERT_FILE=%d/tls.crt
+Environment=SPARK_SMI_TLS_KEY_FILE=%d/tls.key
+```
+
+In a container, use Docker secrets
+(`SPARK_SMI_TLS_KEY_FILE=/run/secrets/spark_smi_tls_key`).
+
+No CA yet? This makes a small private one and a certificate per node. Keep
+`ca.key` off the nodes; copy `ca.crt` to every viewer and Prometheus host:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  -subj "/CN=spark-smi cluster CA" -keyout ca.key -out ca.crt \
+  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
+n=node-1; d=example.com   # once per node: its short name and your domain
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$n" \
+  -keyout "$n.key" -out "$n.csr"
+printf '%s\n' "subjectAltName=DNS:$n,DNS:$n.$d" extendedKeyUsage=serverAuth \
+  basicConstraints=critical,CA:FALSE keyUsage=critical,digitalSignature \
+  subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$n.ext"
+openssl x509 -req -in "$n.csr" -CA ca.crt -CAkey ca.key -days 397 -extfile "$n.ext" -out "$n.crt"
+```
+
 ### Other nodes' GPU tasks
 
 An agent never sends its process list unless you ask. To let other nodes'
@@ -860,6 +940,26 @@ prometheus.scrape "spark_smi" {
   forward_to        = [prometheus.remote_write.default.receiver]
 }
 ```
+
+For agents with TLS (see "TLS" above), scrape over HTTPS and name your CA.
+In Prometheus, add to the job:
+
+```yaml
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/spark-smi-ca.crt
+```
+
+In Alloy, add to `prometheus.scrape`:
+
+```alloy
+  scheme = "https"
+  tls_config {
+    ca_file = "/etc/alloy/spark-smi-ca.crt"
+  }
+```
+
+Each target's name must be on its agent's certificate.
 
 #### Grafana dashboard
 
@@ -1218,8 +1318,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.11.0/spark-smi_5.11.0_all.deb
-sudo apt install ./spark-smi_5.11.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.0/spark-smi_5.12.0_all.deb
+sudo apt install ./spark-smi_5.12.0_all.deb
 spark-smi -l
 ```
 
@@ -1450,6 +1550,7 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 - [X] **REST API / Prometheus exporter** — the agent's JSON `/sample` and a Prometheus `/metrics`, behind the same token; `--metrics` for node_exporter's textfile collector (5.9)
 - [X] **CSV logging** — `--csv [FILE]` writes the metrics as one row per refresh, to a file or standard output (5.10)
 - [X] **Grafana dashboard** — `spark-smi-grafana.json` on every release: imports on any Grafana with a Prometheus data source (5.11)
+- [X] **TLS for the agent** — `--serve` over HTTPS, `https://` cluster entries with the certificate always checked, post-quantum key exchange where OpenSSL has it (5.12)
 
 ---
 
