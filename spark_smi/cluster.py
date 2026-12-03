@@ -16,6 +16,7 @@ import hmac
 import http.server
 import re
 import socket
+import ssl
 import json
 import os
 import platform
@@ -45,6 +46,8 @@ STALE_MULTIPLIER = 3         # a member is "stale" after 3 * rate seconds
 HIST_LONG = 3600             # page 3's per-node history, in polls (app.HIST_LONG)
 FABRIC_MIN_MBIT = 25000      # a NIC this fast or faster counts as cluster fabric
 CACHE_TTL = 0.5              # --serve response cache (spec: no poll-storm hammering)
+REQUEST_TIMEOUT = 30        # --serve: seconds a connection may sit idle (handshake, request)
+TLS_RELOAD_CHECK = 60       # --serve: seconds between looks at the cert/key files' mtimes
 DEFAULT_CONFIG_PATH = os.path.expanduser(os.path.join("~", ".config", "spark-smi", "cluster"))
 
 
@@ -212,6 +215,16 @@ def _make_handler(cache, token, verbose):
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = f"spark-smi/{VERSION}"
         protocol_version = "HTTP/1.1"
+        timeout = REQUEST_TIMEOUT   # StreamRequestHandler applies it per connection
+
+        def setup(self):
+            # TLS handshake here, in the connection's own thread with its
+            # timeout, never in the accept loop (_Server.get_request), so
+            # a client that never finishes it holds only its own thread.
+            self.request.settimeout(REQUEST_TIMEOUT)
+            if isinstance(self.request, ssl.SSLSocket):
+                self.request.do_handshake()
+            super().setup()
 
         def log_message(self, fmt, *args):
             if verbose:
@@ -312,23 +325,166 @@ def read_token(environ=None):
     return None, None
 
 
+class TLSError(Exception):
+    """TLS was asked for but cannot be used (one of the two server files
+    named without the other, a file that cannot be loaded, a CA file that
+    cannot be read). Callers exit on it rather than serve or poll in clear
+    text when the operator meant TLS."""
+
+
+def _tls_server_context(cert, key):
+    """A server SSLContext for this cert/key pair: TLS 1.2 at least, the
+    Python ssl module's default ciphers and key-exchange groups (TLS 1.3's
+    include the hybrid post-quantum X25519MLKEM768 where the system OpenSSL
+    has it, 3.5 and later). Raises TLSError with the reason."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        ctx.load_cert_chain(cert, key)
+    except (OSError, ssl.SSLError) as e:
+        why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
+        raise TLSError(f"cannot load {cert} with {key}: {why}")
+    return ctx
+
+
+def _mtimes(*paths):
+    out = []
+    for p in paths:
+        try:
+            out.append(os.stat(p).st_mtime_ns)
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+class ServerTLS:
+    """--serve's certificate and key. `context` is the SSLContext new
+    connections are wrapped with; maybe_reload() swaps in a fresh one when
+    either file changes (a renewed certificate), keeping the old one if
+    the new pair does not load, so a half-written renewal never stops the
+    agent. A fresh context, not load_cert_chain on the live one: a failed
+    load can leave a context holding the new cert with the old key."""
+
+    def __init__(self, cert, key, log=None):
+        self.cert, self.key = cert, key
+        self.context = _tls_server_context(cert, key)
+        self._stamp = _mtimes(cert, key)
+        self._checked = time.monotonic()
+        self._log = log or (lambda msg: print(msg, file=sys.stderr))
+
+    def maybe_reload(self, now=None):
+        """Look at the files at most every TLS_RELOAD_CHECK seconds. True
+        when a new context was loaded."""
+        now = time.monotonic() if now is None else now
+        if now - self._checked < TLS_RELOAD_CHECK:
+            return False
+        self._checked = now
+        stamp = _mtimes(self.cert, self.key)
+        if stamp == self._stamp:
+            return False
+        try:
+            ctx = _tls_server_context(self.cert, self.key)
+        except TLSError as e:
+            # Keep serving with the loaded pair; try again next look (the
+            # stamp is not taken, so a finished renewal still loads).
+            self._log(f"spark-smi --serve: kept the loaded certificate: {e}")
+            return False
+        self.context = ctx
+        self._stamp = stamp
+        self._log(f"spark-smi --serve: loaded the renewed certificate {self.cert}")
+        return True
+
+
+def read_tls(environ=None):
+    """--serve's TLS from $SPARK_SMI_TLS_CERT_FILE and $SPARK_SMI_TLS_KEY_FILE
+    (PEM; the cert file may carry the chain): a ServerTLS, or None when
+    neither is set. One without the other, or a pair that does not load ->
+    TLSError: fail closed, never fall back to clear text."""
+    env = os.environ if environ is None else environ
+    cert = env.get("SPARK_SMI_TLS_CERT_FILE") or ""
+    key = env.get("SPARK_SMI_TLS_KEY_FILE") or ""
+    if not cert and not key:
+        return None
+    if not (cert and key):
+        raise TLSError("set both $SPARK_SMI_TLS_CERT_FILE and $SPARK_SMI_TLS_KEY_FILE, or neither")
+    return ServerTLS(cert, key)
+
+
+def client_tls_context(environ=None):
+    """The SSLContext --cluster's https:// polls use: the certificate is
+    always verified (hostname too), against $SPARK_SMI_TLS_CA_FILE alone
+    when it names a CA file (a private CA), else the system trust store.
+    TLS 1.2 at least. An unreadable CA file -> TLSError."""
+    env = os.environ if environ is None else environ
+    ca = env.get("SPARK_SMI_TLS_CA_FILE") or None
+    try:
+        ctx = ssl.create_default_context(cafile=ca)
+    except (OSError, ssl.SSLError) as e:
+        why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
+        raise TLSError(f"$SPARK_SMI_TLS_CA_FILE: cannot load {ca}: {why}")
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+class _Server(http.server.ThreadingHTTPServer):
+    """ThreadingHTTPServer that wraps each accepted connection in TLS when
+    `tls` is set (handshake deferred to the handler's thread), looks for a
+    renewed certificate between requests, and reports a client's failed
+    connection (bad handshake, reset, timeout) as one stderr line under
+    --serve-verbose instead of a traceback."""
+    daemon_threads = True
+    tls = None
+    verbose = False
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        if self.tls is not None:
+            try:
+                sock = self.tls.context.wrap_socket(
+                    sock, server_side=True, do_handshake_on_connect=False)
+            except Exception:
+                sock.close()
+                raise
+        return sock, addr
+
+    def service_actions(self):
+        if self.tls is not None:
+            self.tls.maybe_reload()
+
+    def handle_error(self, request, client_address):
+        if self.verbose:
+            err = sys.exc_info()[1]
+            print(f"{client_address[0]} - connection failed: {err}", file=sys.stderr)
+
+
+def _is_loopback(host):
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
 def run_server(state, port=DEFAULT_PORT, verbose=False, host="", token=None,
-               token_source=None):
+               token_source=None, tls=None):
     """Blocks serving GET /sample, /metrics + /healthz until Ctrl-C. Read-only: any
     other method/path gets 404/405. Optional shared-secret auth: `token`
     from read_token() (header X-Spark-Token or "Authorization: Bearer",
     constant-time compare -> 403
-    when set and missing/wrong). Logs one line per request to stderr only
-    when `verbose` (--serve-verbose)."""
+    when set and missing/wrong). HTTPS when `tls` (read_tls()) is given.
+    Logs one line per request to stderr only when `verbose`
+    (--serve-verbose)."""
     cache = _SampleCache(state)
     handler = _make_handler(cache, token, verbose)
-    httpd = http.server.ThreadingHTTPServer((host, port), handler)
-    httpd.daemon_threads = True
+    httpd = _Server((host, port), handler)
+    httpd.tls = tls
+    httpd.verbose = verbose
     print(f"spark-smi --serve: listening on :{port} (node {node.display_name()})"
+          + (" [https]" if tls else " [http]")
           + (" [token required]" if token else " [no token -- open on this port]"), file=sys.stderr)
     if token_source == "env":
         print("spark-smi --serve: token read from $SPARK_SMI_TOKEN; prefer "
               "$SPARK_SMI_TOKEN_FILE (a file only this user can read)", file=sys.stderr)
+    if token and not tls and not _is_loopback(host):
+        print("spark-smi --serve: the token and samples cross the network in clear "
+              "text; set $SPARK_SMI_TLS_CERT_FILE and $SPARK_SMI_TLS_KEY_FILE to "
+              "serve HTTPS", file=sys.stderr)
     try:
         httpd.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
@@ -342,18 +498,27 @@ def run_server(state, port=DEFAULT_PORT, verbose=False, host="", token=None,
 # =========================================================================
 
 def _parse_entry(raw):
+    """One --cluster entry -> {"kind", "scheme", "host", "port", "raw"}.
+    "ssh:host"; "https://host[:port]" (TLS, certificate verified) or
+    "http://host[:port]"; "host[:port]" stays plain HTTP, as before."""
     raw = raw.strip()
     if raw.startswith("ssh:"):
-        return {"kind": "ssh", "host": raw[4:], "port": None, "raw": raw}
-    if ":" in raw:
-        host, _, port_s = raw.rpartition(":")
+        return {"kind": "ssh", "scheme": None, "host": raw[4:], "port": None, "raw": raw}
+    scheme, rest = "http", raw
+    low = raw.lower()
+    for sch in ("https", "http"):
+        if low.startswith(sch + "://"):
+            scheme, rest = sch, raw[len(sch) + 3:].rstrip("/")
+            break
+    if ":" in rest:
+        host, _, port_s = rest.rpartition(":")
         try:
             port = int(port_s)
         except ValueError:
-            host, port = raw, DEFAULT_PORT
+            host, port = rest, DEFAULT_PORT
     else:
-        host, port = raw, DEFAULT_PORT
-    return {"kind": "http", "host": host, "port": port, "raw": raw}
+        host, port = rest, DEFAULT_PORT
+    return {"kind": "http", "scheme": scheme, "host": host, "port": port, "raw": raw}
 
 
 def parse_cluster_hosts(value):
@@ -361,7 +526,8 @@ def parse_cluster_hosts(value):
     --cluster): a comma-separated host list, "@path/to/file" (one entry per
     line, "#" comments, blank lines skipped), or nothing -- in which case
     ~/.config/spark-smi/cluster is tried. Entry forms: "host" (poll
-    http://host:8817/sample), "host:port", "ssh:host" (bootstrap fallback:
+    http://host:8817/sample), "host:port", "https://host[:port]" (TLS,
+    certificate verified; "http://" also accepted), "ssh:host" (bootstrap fallback:
     `ssh -o BatchMode=yes host spark-smi --json` per tick -- fine for small
     clusters, not a substitute for --serve at any real scale). Returns
     (entries, cluster_name); cluster_name is the @file stem, or "cluster"
@@ -638,20 +804,45 @@ def _short_error(e):
         return "refused"
     if "timed out" in low or "timeout" in low:
         return "timeout"
+    if "certificate verify failed" in low:
+        return "tls name" if "hostname" in low or "ip address mismatch" in low else "tls cert"
+    if "wrong version number" in low or "record layer failure" in low:
+        return "not tls"
+    if "remote end closed" in low or "connection reset" in low:
+        return "closed (tls?)"
     m = re.search(r"HTTP Error (\d+)", s)
     if m:
         return f"http {m.group(1)}"
     return s[:40]
 
 
-def _poll_http(member, token):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """An agent never redirects; following one would carry the token to
+    wherever it points (even from https:// to http://). A redirect is an
+    error ("http 30x") instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _opener(tls_context=None):
+    """urllib opener for agent polls: no redirects, and https:// checked
+    against `tls_context` (client_tls_context()) when given."""
+    handlers = [_NoRedirect()]
+    if tls_context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=tls_context))
+    return urllib.request.build_opener(*handlers)
+
+
+def _poll_http(member, token, opener=None):
     entry = member.entry
-    url = f"http://{_resolve_host(member)}:{entry['port']}/sample"
+    scheme = entry.get("scheme") or "http"
+    url = f"{scheme}://{_resolve_host(member)}:{entry['port']}/sample"
     req = urllib.request.Request(url)
     if token:
         req.add_header("X-Spark-Token", token)
     try:
-        with urllib.request.urlopen(req, timeout=POLL_TIMEOUT) as resp:
+        with (opener or _opener()).open(req, timeout=POLL_TIMEOUT) as resp:
             body = resp.read()
         payload = json.loads(body.decode("utf-8"))
         member.set_ok(from_wire(payload))
@@ -696,9 +887,10 @@ class ClusterAggregator:
     whatever's freshest and marks a member stale once its last_ok_ts is more
     than STALE_MULTIPLIER * rate seconds old (or it's never answered)."""
 
-    def __init__(self, entries, local_state, rate=1.0, token=None):
+    def __init__(self, entries, local_state, rate=1.0, token=None, tls_context=None):
         self.rate = max(0.1, rate)
         self.token = token
+        self._opener = _opener(tls_context)
         self.local_state = local_state
         here = local_hostname()
         self.members = [ClusterMember(e, is_local=(e["host"].split(".")[0] == here)) for e in entries]
@@ -711,7 +903,7 @@ class ClusterAggregator:
             return self._pool.submit(_poll_local, m, self.local_state)
         if m.entry["kind"] == "ssh":
             return self._pool.submit(_poll_ssh, m)
-        return self._pool.submit(_poll_http, m, self.token)
+        return self._pool.submit(_poll_http, m, self.token, self._opener)
 
     def poll_once_sync(self, budget=2.0):
         """One blocking round, every member polled concurrently, capped at

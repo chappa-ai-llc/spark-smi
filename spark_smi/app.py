@@ -101,7 +101,10 @@ Usage: spark-smi [options]
                    token in the file named by $SPARK_SMI_TOKEN_FILE (or,
                    older setups, $SPARK_SMI_TOKEN) is required on /sample
                    and /metrics, as the X-Spark-Token header or as
-                   "Authorization: Bearer"
+                   "Authorization: Bearer". HTTPS when
+                   $SPARK_SMI_TLS_CERT_FILE and $SPARK_SMI_TLS_KEY_FILE
+                   name a PEM certificate and key (a renewal is picked up
+                   within a minute)
   --serve-verbose  log one line per request to stderr (--serve only)
   --share-tasks    with --serve or --json: add this node's GPU processes
                    (session, user, numbers; no command lines) to the
@@ -115,7 +118,10 @@ Usage: spark-smi [options]
                    digits, '-' or '_')
   --cluster HOSTS  cluster mode: page 3 shows every node in HOSTS (comma-
                    separated "host"/"host:port"/"ssh:host" entries, or
-                   "@file" -- one entry per line, # comments). Bare
+                   "@file" -- one entry per line, # comments).
+                   "https://host[:port]" polls over TLS, the certificate
+                   checked against the system's CAs or the CA file named
+                   by $SPARK_SMI_TLS_CA_FILE. Bare
                    --cluster (no value) tries ~/.config/spark-smi/cluster.
                    With 2+ members, page 4 (fabric validation) becomes
                    available too -- see README's "Fabric validation" section
@@ -1578,6 +1584,15 @@ def _token_or_exit(flag):
         print(f"{flag}: {e}", file=sys.stderr)
         sys.exit(1)
 
+def _tls_or_exit(flag, read):
+    """cluster.read_tls / client_tls_context, exiting with the reason when
+    TLS was asked for but cannot be used -- never fall back to clear text."""
+    try:
+        return read()
+    except cluster.TLSError as e:
+        print(f"{flag}: {e}", file=sys.stderr)
+        sys.exit(1)
+
 def parse_size(text):
     """(cols, rows or None) from "COLS" or "COLSxROWS". Raises ValueError
     with the reason. The floor is render_dashboard's own minimum (40x8)."""
@@ -1777,8 +1792,9 @@ def main():
             print("--share-tasks: --serve shares processes only behind the cluster token; "
                   "put it in a file and name it in $SPARK_SMI_TOKEN_FILE", file=sys.stderr)
             sys.exit(1)
+        tls = _tls_or_exit("--serve", cluster.read_tls)
         cluster.run_server(state, port=opts["serve"], verbose=opts["serve_verbose"],
-                           token=token, token_source=source)
+                           token=token, token_source=source, tls=tls)
         return
 
     # --cluster: build the aggregator (and its ClusterUI) up front so both
@@ -1796,7 +1812,11 @@ def main():
             print("--cluster: no hosts to poll (empty list/file)", file=sys.stderr)
             sys.exit(1)
         token, _source = _token_or_exit("--cluster")
-        aggregator = cluster.ClusterAggregator(entries, state, rate=opts["rate"], token=token)
+        tls_ctx = None
+        if os.environ.get("SPARK_SMI_TLS_CA_FILE") or any(e.get("scheme") == "https" for e in entries):
+            tls_ctx = _tls_or_exit("--cluster", cluster.client_tls_context)
+        aggregator = cluster.ClusterAggregator(entries, state, rate=opts["rate"], token=token,
+                                               tls_context=tls_ctx)
         cluster_ctx = {"name": cname, "aggregator": aggregator, "ui": cluster.ClusterUI()}
 
     if opts["loop"]:

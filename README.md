@@ -812,6 +812,79 @@ Copy the same file to each node, and set the same variable where you run
   older setups, but other processes of the same user can read it from
   `/proc`. Set one variable, not both.
 
+### TLS
+
+Without TLS, the token and the samples cross the network in clear text,
+and anyone on the path can read the token. Give each agent a certificate
+and key and it serves HTTPS instead:
+
+```bash
+SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token \
+SPARK_SMI_TLS_CERT_FILE=~/.config/spark-smi/tls.crt \
+SPARK_SMI_TLS_KEY_FILE=~/.config/spark-smi/tls.key \
+  spark-smi --serve
+```
+
+Then name the agents with `https://` where you run `--cluster`, and, for a
+private CA, point `$SPARK_SMI_TLS_CA_FILE` at its certificate:
+
+```bash
+SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token \
+SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
+  spark-smi -l --cluster https://node-1,https://node-2
+```
+
+- **Both files, PEM.** The certificate file may hold the chain after the
+  certificate. Set both variables or neither: one alone, or a pair that
+  does not load, stops `--serve` with the reason. It never falls back to
+  clear text.
+- **The name must match.** The certificate must carry the name you poll
+  the agent by. If you list a short name and spark-smi finds it under your
+  local domain, put both names on it (`node-1` and `node-1.example.com`).
+- **The certificate is always checked**, against the system's CAs, or
+  against the CA file alone when `$SPARK_SMI_TLS_CA_FILE` is set. There is
+  no option to skip the check. Page 3 names a failure: `tls cert` (not
+  signed by a CA you trust), `tls name` (wrong name), `not tls` (an
+  `https://` entry for an agent without TLS), `closed (tls?)` (a plain
+  entry for an agent with TLS).
+- **Renewal needs no restart.** The agent looks at both files once a
+  minute and loads a changed pair for new connections. If the new pair does
+  not load (say, half written), it keeps the old one and tries again.
+- **Versions.** TLS 1.2 at least. Where the system's OpenSSL is 3.5 or
+  later on both ends, TLS 1.3 picks the hybrid post-quantum key exchange
+  X25519MLKEM768 by itself. DGX OS 7 (Ubuntu 24.04) has OpenSSL 3.0, which
+  uses X25519.
+- Plain `host` entries and agents without the variables stay on HTTP, as
+  before. An agent with a token but without TLS says so when it starts.
+
+Under systemd, add the files to the unit in "Grafana dashboard" below:
+
+```ini
+LoadCredential=tls.crt:/etc/spark-smi/tls.crt
+LoadCredential=tls.key:/etc/spark-smi/tls.key
+Environment=SPARK_SMI_TLS_CERT_FILE=%d/tls.crt
+Environment=SPARK_SMI_TLS_KEY_FILE=%d/tls.key
+```
+
+In a container, use Docker secrets
+(`SPARK_SMI_TLS_KEY_FILE=/run/secrets/spark_smi_tls_key`).
+
+No CA yet? This makes a small private one and a certificate per node. Keep
+`ca.key` off the nodes; copy `ca.crt` to every viewer and Prometheus host:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  -subj "/CN=spark-smi cluster CA" -keyout ca.key -out ca.crt \
+  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
+n=node-1; d=example.com   # once per node: its short name and your domain
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$n" \
+  -keyout "$n.key" -out "$n.csr"
+printf '%s\n' "subjectAltName=DNS:$n,DNS:$n.$d" extendedKeyUsage=serverAuth \
+  basicConstraints=critical,CA:FALSE keyUsage=critical,digitalSignature \
+  subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$n.ext"
+openssl x509 -req -in "$n.csr" -CA ca.crt -CAkey ca.key -days 397 -extfile "$n.ext" -out "$n.crt"
+```
+
 ### Other nodes' GPU tasks
 
 An agent never sends its process list unless you ask. To let other nodes'
