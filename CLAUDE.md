@@ -32,7 +32,7 @@ rendering against real hardware over ssh (see `scratchpad/`, gitignored, for
 the deploy/record helpers). Unit tests cover the release script and a few
 pure pieces (cluster token reader, node names, Prometheus metrics, the network counter rules,
 the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
-page 5's session grouping and confirm gate, page 5's remote tasks (wire cut, merge, read-only gates), page 5's tracker/sort/filter/
+page 5's session grouping and confirm gate, --serve TLS and https:// polls, page 5's remote tasks (wire cut, merge, read-only gates), page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
 the layout presets, page 3 views and settings file, the `?` help overlay,
@@ -145,7 +145,14 @@ spark_smi/
                   HTTP agent (GET /sample, GET /metrics, GET /healthz,
                   optional token from read_token(): $SPARK_SMI_TOKEN_FILE,
                   else $SPARK_SMI_TOKEN; X-Spark-Token or Bearer), and ClusterAggregator — a background
-                  poller the render loop never blocks on. Also local-domain
+                  poller the render loop never blocks on. TLS (#25):
+                  read_tls() ($SPARK_SMI_TLS_CERT_FILE + _KEY_FILE ->
+                  ServerTLS, re-read on mtime change), _Server wraps each
+                  accepted socket and the handler's setup() does the
+                  handshake (never the accept loop); "https://host"
+                  entries poll with client_tls_context() (always
+                  verified; $SPARK_SMI_TLS_CA_FILE) through _opener(),
+                  which never follows a redirect. TLSError fails closed. Also local-domain
                   inference (reverse-PTR first) so short cluster hostnames
                   resolve. NodeHistory: each member's long history (CPU,
                   memory, fabric rx/tx, node power, per-GPU util), filled
