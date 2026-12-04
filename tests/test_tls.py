@@ -210,6 +210,21 @@ class TlsServerTest(unittest.TestCase):
         self.assertIsNone(m.err)
         self.assertLess(time.time() - t0, 2)
 
+    def test_connection_over_the_cap_is_closed_before_the_handshake(self):
+        # #26: the cap applies to TLS connections too, and a refused one
+        # costs no handshake; the slot frees when the holder goes away.
+        self.httpd.max_per_client = 1
+        idle = socket.create_connection(("127.0.0.1", self.port))
+        deadline = time.time() + 3
+        while self.httpd.open_connections() < 1 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertIsNotNone(self.poll().err)
+        idle.close()
+        deadline = time.time() + 3
+        while self.httpd.open_connections() and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertIsNone(self.poll().err)
+
     def test_handler_has_a_timeout(self):
         self.assertEqual(cluster._make_handler(_Cache(), None, False).timeout, cluster.REQUEST_TIMEOUT)
 

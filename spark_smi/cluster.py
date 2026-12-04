@@ -36,7 +36,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.12.0"
+    VERSION = "5.12.1"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -48,6 +48,8 @@ FABRIC_MIN_MBIT = 25000      # a NIC this fast or faster counts as cluster fabri
 CACHE_TTL = 0.5              # --serve response cache (spec: no poll-storm hammering)
 REQUEST_TIMEOUT = 30        # --serve: seconds a connection may sit idle (handshake, request)
 TLS_RELOAD_CHECK = 60       # --serve: seconds between looks at the cert/key files' mtimes
+MAX_CONNECTIONS = 64        # --serve: open connections at once, all clients together (#26)
+MAX_PER_CLIENT = 8          # --serve: open connections at once from one address (#26)
 DEFAULT_CONFIG_PATH = os.path.expanduser(os.path.join("~", ".config", "spark-smi", "cluster"))
 
 
@@ -431,10 +433,67 @@ class _Server(http.server.ThreadingHTTPServer):
     `tls` is set (handshake deferred to the handler's thread), looks for a
     renewed certificate between requests, and reports a client's failed
     connection (bad handshake, reset, timeout) as one stderr line under
-    --serve-verbose instead of a traceback."""
+    --serve-verbose instead of a traceback.
+
+    Open connections are capped (#26): MAX_CONNECTIONS in all and
+    MAX_PER_CLIENT from one address. One over either cap is closed in the
+    accept loop, before any handshake or parsing, so a flood of idle
+    connections cannot use up the node's threads. A viewer or a Prometheus
+    scrape holds one connection at a time."""
     daemon_threads = True
     tls = None
     verbose = False
+    max_connections = MAX_CONNECTIONS
+    max_per_client = MAX_PER_CLIENT
+
+    def __init__(self, *args, **kwargs):
+        self._conn_lock = threading.Lock()
+        self._open = {}         # client address -> open connections
+        self._open_total = 0
+        super().__init__(*args, **kwargs)
+
+    def open_connections(self):
+        with self._conn_lock:
+            return self._open_total
+
+    def _take(self, ip):
+        with self._conn_lock:
+            if self._open_total >= self.max_connections:
+                return "too many connections"
+            if self._open.get(ip, 0) >= self.max_per_client:
+                return "too many connections from this address"
+            self._open_total += 1
+            self._open[ip] = self._open.get(ip, 0) + 1
+            return None
+
+    def _release(self, ip):
+        with self._conn_lock:
+            self._open_total -= 1
+            left = self._open.get(ip, 0) - 1
+            if left > 0:
+                self._open[ip] = left
+            else:
+                self._open.pop(ip, None)
+
+    def process_request(self, request, client_address):
+        ip = client_address[0]
+        why = self._take(ip)
+        if why is not None:
+            if self.verbose:
+                print(f"{ip} - refused: {why}", file=sys.stderr)
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._release(ip)   # the thread never started
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release(client_address[0])
 
     def get_request(self):
         sock, addr = super().get_request()

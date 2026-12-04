@@ -32,7 +32,7 @@ rendering against real hardware over ssh (see `scratchpad/`, gitignored, for
 the deploy/record helpers). Unit tests cover the release script and a few
 pure pieces (cluster token reader, node names, Prometheus metrics, the network counter rules,
 the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
-page 5's session grouping and confirm gate, --serve TLS and https:// polls, page 5's remote tasks (wire cut, merge, read-only gates), page 5's tracker/sort/filter/
+page 5's session grouping and confirm gate, --serve TLS and https:// polls, page 5's remote tasks (wire cut, merge, read-only gates), --serve's connection caps, page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
 the layout presets, page 3 views and settings file, the `?` help overlay,
@@ -152,7 +152,10 @@ spark_smi/
                   handshake (never the accept loop); "https://host"
                   entries poll with client_tls_context() (always
                   verified; $SPARK_SMI_TLS_CA_FILE) through _opener(),
-                  which never follows a redirect. TLSError fails closed. Also local-domain
+                  which never follows a redirect. TLSError fails closed.
+                  _Server caps open connections (MAX_CONNECTIONS, and
+                  MAX_PER_CLIENT per address, #26) in process_request,
+                  before any handshake. Also local-domain
                   inference (reverse-PTR first) so short cluster hostnames
                   resolve. NodeHistory: each member's long history (CPU,
                   memory, fabric rx/tx, node power, per-GPU util), filled

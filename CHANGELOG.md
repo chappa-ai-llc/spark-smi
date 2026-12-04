@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.12.1] — 2026-12-04
+
+### Security
+
+- **The agent limits how many connections it holds.** Until now anyone who
+  could reach `--serve`'s port, token or not, could open thousands of idle
+  connections and tie up the node's threads and memory. The agent now holds
+  at most 64 connections at once, and 8 from one address; it closes one
+  over either limit at once, before any TLS handshake. A viewer or a
+  Prometheus scrape uses one connection at a time, so normal use never
+  meets the limits. `--serve-verbose` logs each refusal. (#26)
+
+**Config changes:** Nothing to do.
+
 ## [5.12.0] — 2026-12-03
 
 ### Security
@@ -800,6 +814,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.12.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.1
 [5.12.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.0
 [5.11.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.11.0
 [5.10.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.10.1
