@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.12.0-blue)
+![Version](https://img.shields.io/badge/version-5.12.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.0/spark-smi_5.12.0_all.deb
-sudo apt install ./spark-smi_5.12.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.1/spark-smi_5.12.1_all.deb
+sudo apt install ./spark-smi_5.12.1_all.deb
 spark-smi -l
 ```
 
@@ -746,6 +746,12 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   poll and required by `--serve` on the polled side. Both ends read it the
   same way. With TLS (an `https://host` entry, see "TLS" below) it travels
   encrypted.
+- The agent holds at most 64 connections at once, and 8 from one address.
+  It closes one over either limit straight away, and drops a connection that
+  sits idle for 30 seconds. A viewer or a Prometheus scrape uses one
+  connection at a time, so normal use stays far below both. With
+  `--serve-verbose` each refusal is logged as `refused: too many
+  connections`.
 
 ### Topology map
 
@@ -1318,8 +1324,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.0/spark-smi_5.12.0_all.deb
-sudo apt install ./spark-smi_5.12.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.1/spark-smi_5.12.1_all.deb
+sudo apt install ./spark-smi_5.12.1_all.deb
 spark-smi -l
 ```
 
