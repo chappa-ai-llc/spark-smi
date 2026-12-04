@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.12.1-blue)
+![Version](https://img.shields.io/badge/version-5.13.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.1/spark-smi_5.12.1_all.deb
-sudo apt install ./spark-smi_5.12.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.0/spark-smi_5.13.0_all.deb
+sudo apt install ./spark-smi_5.13.0_all.deb
 spark-smi -l
 ```
 
@@ -862,7 +862,9 @@ SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
   entry for an agent with TLS).
 - **Renewal needs no restart.** The agent looks at both files once a
   minute and loads a changed pair for new connections. If the new pair does
-  not load (say, half written), it keeps the old one and tries again.
+  not load (say, half written), it keeps the old one and tries again. The
+  systemd service is the exception: systemd copies the files in only when
+  the service starts, so restart it after a renewal (below).
 - **Versions.** TLS 1.2 at least. Where the system's OpenSSL is 3.5 or
   later on both ends, TLS 1.3 picks the hybrid post-quantum key exchange
   X25519MLKEM768 by itself. DGX OS 7 (Ubuntu 24.04) has OpenSSL 3.0, which
@@ -870,14 +872,8 @@ SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
 - Plain `host` entries and agents without the variables stay on HTTP, as
   before. An agent with a token but without TLS says so when it starts.
 
-Under systemd, add the files to the unit in "Grafana dashboard" below:
-
-```ini
-LoadCredential=tls.crt:/etc/spark-smi/tls.crt
-LoadCredential=tls.key:/etc/spark-smi/tls.key
-Environment=SPARK_SMI_TLS_CERT_FILE=%d/tls.crt
-Environment=SPARK_SMI_TLS_KEY_FILE=%d/tls.key
-```
+Under systemd, see "Run the agent as a service" below for the drop-in
+that adds both files.
 
 In a container, use Docker secrets
 (`SPARK_SMI_TLS_KEY_FILE=/run/secrets/spark_smi_tls_key`).
@@ -896,6 +892,68 @@ printf '%s\n' "subjectAltName=DNS:$n,DNS:$n.$d" extendedKeyUsage=serverAuth \
   basicConstraints=critical,CA:FALSE keyUsage=critical,digitalSignature \
   subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$n.ext"
 openssl x509 -req -in "$n.csr" -CA ca.crt -CAkey ca.key -days 397 -extfile "$n.ext" -out "$n.crt"
+```
+
+### Run the agent as a service
+
+The `.deb` installs a systemd unit for the agent, `spark-smi.service`. It
+is not enabled. To keep `--serve` running on a node, put the token in
+`/etc/spark-smi/token`, then enable the service:
+
+```bash
+sudo install -d -m 700 /etc/spark-smi
+sudo install -m 600 ~/.config/spark-smi/token /etc/spark-smi/token
+sudo systemctl enable --now spark-smi
+systemctl status spark-smi        # "active (running)"
+```
+
+- **Token first.** Without `/etc/spark-smi/token` the service does not
+  start (`systemctl status` says `Failed to set up credentials`), so it
+  never serves without a token. Serving with no token is not recommended;
+  it takes a drop-in that replaces `ExecStart` and the credential.
+- **Sandboxed.** It runs as a throwaway user with no home, no
+  capabilities, a read-only system and a filter on system calls. It still
+  reads the GPUs, since DGX OS leaves `/dev/nvidia*` open to every user.
+  `systemd-analyze security spark-smi` rates it 2.1 (OK) on DGX OS 7.
+- **Set up by hand before 5.13?** A unit you wrote to
+  `/etc/systemd/system/spark-smi.service` from an older README hides the
+  packaged one. Delete it, then run `sudo systemctl daemon-reload` and
+  `sudo systemctl restart spark-smi`.
+- **Upgrades and removal.** Installing a newer `.deb` restarts a running
+  agent onto the new code. `apt remove spark-smi` stops it; `apt purge`
+  also forgets that it was enabled. `/etc/spark-smi` and its token stay
+  until you delete them.
+- **Logs:** `journalctl -u spark-smi`. The clear-text warning and TLS
+  errors show there.
+
+**TLS, another port or other options** go in a drop-in, which survives
+upgrades. This one serves HTTPS with the files from "TLS" above:
+
+```bash
+sudo install -m 600 tls.crt tls.key /etc/spark-smi/
+sudo install -d /etc/systemd/system/spark-smi.service.d
+sudo tee /etc/systemd/system/spark-smi.service.d/tls.conf >/dev/null <<'EOF'
+[Service]
+LoadCredential=tls.crt:/etc/spark-smi/tls.crt
+LoadCredential=tls.key:/etc/spark-smi/tls.key
+Environment=SPARK_SMI_TLS_CERT_FILE=%d/tls.crt
+Environment=SPARK_SMI_TLS_KEY_FILE=%d/tls.key
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart spark-smi
+```
+
+systemd copies the files in when the service starts, so after renewing
+the certificate in `/etc/spark-smi`, run `sudo systemctl restart
+spark-smi` (or `systemctl try-restart spark-smi` from your renewal
+tool's hook).
+
+To change the command line, clear `ExecStart` first in the drop-in:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/spark-smi --serve 9100 --share-tasks
 ```
 
 ### Other nodes' GPU tasks
@@ -977,42 +1035,17 @@ memory, fan, PCIe, throttle reasons), network per port, disks, every
 thermal sensor and the spbm power rails. Pick nodes and GPUs at the top. A
 panel whose sensor a node lacks stays empty.
 
-1. **Keep the agent running on each Spark.** Put the token where the
-   service can read it, then install a systemd unit (the `.deb` puts
-   `spark-smi` in `/usr/bin`):
+1. **Keep the agent running on each Spark.** Put the token in
+   `/etc/spark-smi/token` and start the service the `.deb` installs (see
+   "Run the agent as a service" above):
 
    ```bash
    sudo install -d -m 700 /etc/spark-smi
    sudo install -m 600 ~/.config/spark-smi/token /etc/spark-smi/token
-   sudo tee /etc/systemd/system/spark-smi.service >/dev/null <<'EOF'
-   [Unit]
-   Description=spark-smi agent (read-only samples and Prometheus metrics)
-   After=network-online.target
-   Wants=network-online.target
-
-   [Service]
-   ExecStart=/usr/bin/spark-smi --serve
-   LoadCredential=token:/etc/spark-smi/token
-   Environment=SPARK_SMI_TOKEN_FILE=%d/token
-   DynamicUser=yes
-   NoNewPrivileges=yes
-   ProtectSystem=strict
-   ProtectHome=yes
-   PrivateTmp=yes
-   Restart=on-failure
-   RestartSec=5
-
-   [Install]
-   WantedBy=multi-user.target
-   EOF
-   sudo systemctl daemon-reload
    sudo systemctl enable --now spark-smi
    ```
 
-   The service runs as a throwaway user with no home and a read-only
-   system. It still reads the GPUs, since DGX OS leaves `/dev/nvidia*`
-   open to every user. Open TCP port 8817 to your Prometheus or Alloy host
-   only.
+   Open TCP port 8817 to your Prometheus or Alloy host only.
 2. **Scrape it.** Add the Prometheus or Alloy block above, with your
    Sparks' names in `targets` and a copy of the same token in the
    `credentials_file` or `bearer_token_file`. In Prometheus, Status →
@@ -1324,8 +1357,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.12.1/spark-smi_5.12.1_all.deb
-sudo apt install ./spark-smi_5.12.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.0/spark-smi_5.13.0_all.deb
+sudo apt install ./spark-smi_5.13.0_all.deb
 spark-smi -l
 ```
 
@@ -1334,6 +1367,9 @@ The package carries its own copy of `nvidia-ml-py` (one Python file, the
 same pinned version as `requirements.txt`). The SHA-256 of each `.deb` is in its
 release notes. `apt` may print a note that the download ran "unsandboxed as
 root": that only means the file sits in your home folder, and it is harmless.
+
+It also installs the agent's systemd unit, not enabled; see "Run the agent
+as a service".
 
 To upgrade, install the newer `.deb` the same way. To remove it:
 `sudo apt remove spark-smi`.

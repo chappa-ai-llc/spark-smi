@@ -10,6 +10,10 @@ python3-psutil. nvidia-ml-py (one pure-Python file, pynvml.py, BSD) ships
 inside, from the hash-pinned wheel in requirements.txt, so the package
 runs the same NVML binding version as a pip install.
 
+It also installs the agent's systemd unit (deploy/spark-smi.service, #27),
+not enabled: an upgrade restarts a running agent onto the new code, and
+removing the package stops it.
+
 Standard library only (ar, tar and gzip written here), so the release
 runner needs no dpkg. The code is taken from the very wheel uploaded to
 PyPI, so both carry the same bytes.
@@ -24,6 +28,8 @@ from pathlib import Path
 
 PACKAGE = "spark-smi"
 LIBDIR = "usr/lib/spark-smi"
+UNIT = "usr/lib/systemd/system/spark-smi.service"
+UNIT_SOURCE = Path(__file__).with_name("spark-smi.service")
 HOMEPAGE = "https://github.com/chappa-ai-llc/spark-smi"
 MAINTAINER = "chappa-ai-llc <james@chappa.ai>"
 # Floors from pyproject.toml (requires-python) and requirements.in (psutil).
@@ -38,16 +44,40 @@ from spark_smi.app import main
 sys.exit(main())
 """
 
+# The unit is never enabled or started here; the owner turns it on. These
+# do what dh_installsystemd's snippets do for a unit left disabled.
 POSTINST = """#!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
     python3 -m compileall -q /usr/lib/spark-smi >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        # an upgrade moves a running agent onto the new code
+        if [ -n "$2" ]; then
+            systemctl try-restart spark-smi.service >/dev/null 2>&1 || true
+        fi
+    fi
 fi
 """
 
 PRERM = """#!/bin/sh
 set -e
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    systemctl stop spark-smi.service >/dev/null 2>&1 || true
+fi
 rm -rf /usr/lib/spark-smi/__pycache__ /usr/lib/spark-smi/spark_smi/__pycache__
+"""
+
+# remove keeps an enabled unit's link (a reinstall runs it again); purge
+# drops it. /etc/spark-smi holds the owner's token and is left alone.
+POSTRM = """#!/bin/sh
+set -e
+if [ "$1" = "purge" ]; then
+    rm -f /etc/systemd/system/multi-user.target.wants/spark-smi.service
+fi
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
 """
 
 DESCRIPTION = """\
@@ -150,6 +180,7 @@ def build_deb(wheel, nvml_wheel, version, license_text, out_dir, mtime=0):
     files["usr/share/doc/spark-smi/copyright"] = \
         _copyright(license_text, nvml_version).encode()
     files["usr/bin/spark-smi"] = LAUNCHER.encode()
+    files[UNIT] = UNIT_SOURCE.read_bytes()
 
     dirs = set()
     for path in files:
@@ -171,7 +202,8 @@ def build_deb(wheel, nvml_wheel, version, license_text, out_dir, mtime=0):
                         ("control", control.encode(), 0o644),
                         ("md5sums", md5sums.encode(), 0o644),
                         ("postinst", POSTINST.encode(), 0o755),
-                        ("prerm", PRERM.encode(), 0o755)], mtime)
+                        ("prerm", PRERM.encode(), 0o755),
+                        ("postrm", POSTRM.encode(), 0o755)], mtime)
     data_tar = _tar(entries, mtime)
 
     out = Path(out_dir) / deb_name(version)
@@ -210,7 +242,7 @@ def read_deb(path):
     ctl, data = untar(members[1][1]), untar(members[2][1])
     return {"control": ctl["control"][1].decode(),
             "md5sums": ctl["md5sums"][1].decode(),
-            "scripts": {k: v for k, v in ctl.items() if k in ("postinst", "prerm")},
+            "scripts": {k: v for k, v in ctl.items() if k in ("postinst", "prerm", "postrm")},
             "files": data}
 
 
@@ -224,11 +256,15 @@ def check_deb(path, version):
                        f"{fields.get('Version')} {fields.get('Architecture')}")
     files = deb["files"]
     for need in ("usr/bin/spark-smi", f"{LIBDIR}/pynvml.py",
-                 f"{LIBDIR}/spark_smi/app.py", "usr/share/doc/spark-smi/copyright"):
+                 f"{LIBDIR}/spark_smi/app.py", "usr/share/doc/spark-smi/copyright", UNIT):
         if need not in files:
             raise DebError(f"the package has no {need}")
     if files["usr/bin/spark-smi"][0] != 0o755:
         raise DebError("usr/bin/spark-smi is not executable")
+    unit = files[UNIT][1].decode()
+    if "ExecStart=/usr/bin/spark-smi --serve" not in unit \
+            or "LoadCredential=token:/etc/spark-smi/token" not in unit:
+        raise DebError(f"{UNIT} does not run the agent with its token")
     if any(uid or gid for _, _, uid, gid in files.values()):
         raise DebError("a file is not owned by root")
     for line in deb["md5sums"].splitlines():

@@ -1,0 +1,48 @@
+# spark-smi agent: read-only samples and Prometheus metrics on TCP 8817.
+# Installed by the spark-smi package, not enabled. To turn it on, put the
+# shared token in /etc/spark-smi/token (mode 600), then:
+#   sudo systemctl enable --now spark-smi
+# Without that file the service does not start. TLS, another port and
+# other options go in a drop-in: see the README's "Run the agent as a
+# service" section.
+[Unit]
+Description=spark-smi agent (read-only samples and Prometheus metrics)
+Documentation=https://github.com/chappa-ai-llc/spark-smi#run-the-agent-as-a-service
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/bin/spark-smi --serve
+LoadCredential=token:/etc/spark-smi/token
+Environment=SPARK_SMI_TOKEN_FILE=%d/token
+Restart=on-failure
+RestartSec=5
+
+# A throwaway user with no home and a read-only system. The GPUs stay
+# readable: DGX OS leaves /dev/nvidia* open to every user.
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryDenyWriteExecute=yes
+# AF_NETLINK: the per-port byte counters come over ethtool netlink.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

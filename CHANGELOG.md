@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.13.0] — 2026-12-04
+
+### Added
+
+- **The `.deb` installs the agent as a service.** Keeping `--serve`
+  running used to mean pasting a whole systemd unit by hand. Now put the
+  token in `/etc/spark-smi/token` and run `sudo systemctl enable --now
+  spark-smi`. The unit is installed but not enabled, and it does not start
+  without the token, so it never serves without one. Installing a newer
+  `.deb` restarts a running agent onto the new code; removing the package
+  stops it. TLS, another port or other options go in a drop-in; the README's
+  "Run the agent as a service" section has one for TLS. (#27)
+
+### Security
+
+- The service runs in a tighter sandbox than the old README unit: no
+  capabilities, a system call filter, no writable and executable memory,
+  only the socket types it uses, and read-only kernel settings and
+  cgroups. `systemd-analyze security` rates it 2.1 (OK) on DGX OS 7. On a
+  DGX Spark, under every one of these settings that a non-root test can
+  apply, the agent read every value an unsandboxed run does.
+
+### Fixed
+
+- The README said a renewed TLS certificate loads with no restart. Under
+  systemd that is not so: systemd copies the files in only when the
+  service starts. The README now says to restart the service after a
+  renewal.
+
+**Config changes:** Nothing to do for most setups. If you wrote
+`/etc/systemd/system/spark-smi.service` from an older README, it hides
+the packaged unit: delete it, then run `sudo systemctl daemon-reload` and
+`sudo systemctl restart spark-smi`.
+
 ## [5.12.1] — 2026-12-04
 
 ### Security
@@ -814,6 +848,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.13.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.0
 [5.12.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.1
 [5.12.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.0
 [5.11.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.11.0

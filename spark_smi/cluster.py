@@ -36,7 +36,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.12.1"
+    VERSION = "5.13.0"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)

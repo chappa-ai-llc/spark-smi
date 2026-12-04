@@ -45,7 +45,9 @@ Note for anything user-facing: the DGX Spark's own Ubuntu 24.04 marks system
 Python externally managed (PEP 668), so a bare `pip install spark-smi` is
 REFUSED there. The release's Debian package (`sudo apt install
 ./spark-smi_X.Y.Z_all.deb`, from `deploy/debpkg.py`) is the first documented
-path, then pipx or a venv.
+path, then pipx or a venv. The package also installs `deploy/spark-smi.service`
+(the agent's systemd unit, not enabled; #27): edit that file, never a copy,
+and keep `deploy/test_debpkg.py`'s systemd-analyze score check passing.
 
 ## Releasing
 
