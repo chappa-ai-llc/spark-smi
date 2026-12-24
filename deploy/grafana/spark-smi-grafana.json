@@ -29,7 +29,11 @@
         "hide": 0,
         "regex": "",
         "options": [],
-        "current": {}
+        "current": {
+          "selected": true,
+          "text": "default",
+          "value": "default"
+        }
       },
       {
         "type": "query",
@@ -1976,7 +1980,7 @@
     {
       "type": "timeseries",
       "title": "Disk temperature",
-      "description": "",
+      "description": "Only drives with a temperature sensor the kernel shows, most NVMe drives; others have no series.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2000,7 +2004,8 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": false
-          }
+          },
+          "noValue": "No drive here reports a temperature"
         },
         "overrides": []
       },

@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +37,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.13.0"
+    VERSION = "5.13.1"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -46,6 +47,7 @@ STALE_MULTIPLIER = 3         # a member is "stale" after 3 * rate seconds
 HIST_LONG = 3600             # page 3's per-node history, in polls (app.HIST_LONG)
 FABRIC_MIN_MBIT = 25000      # a NIC this fast or faster counts as cluster fabric
 CACHE_TTL = 0.5              # --serve response cache (spec: no poll-storm hammering)
+SCHEME_HEADER = "X-Spark-Scheme"  # a TLS agent's answer to a plain request: "https"
 REQUEST_TIMEOUT = 30        # --serve: seconds a connection may sit idle (handshake, request)
 TLS_RELOAD_CHECK = 60       # --serve: seconds between looks at the cert/key files' mtimes
 MAX_CONNECTIONS = 64        # --serve: open connections at once, all clients together (#26)
@@ -213,20 +215,79 @@ class _SampleCache:
             return self._metrics
 
 
+def _plain_http_first(sock):
+    """True when a connection's first byte is an ASCII capital, the start
+    of a plain HTTP method ("GET"), where a TLS ClientHello starts 0x16.
+    Peeks only: the bytes stay for the handshake or the request parser."""
+    try:
+        first = sock.recv(1, socket.MSG_PEEK)
+    except (BlockingIOError, InterruptedError):
+        return False
+    return len(first) == 1 and 0x41 <= first[0] <= 0x5A
+
+
 def _make_handler(cache, token, verbose):
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = f"spark-smi/{VERSION}"
         protocol_version = "HTTP/1.1"
         timeout = REQUEST_TIMEOUT   # StreamRequestHandler applies it per connection
 
+        _plain_on_tls = False
+        _wrapped = False
+
         def setup(self):
-            # TLS handshake here, in the connection's own thread with its
-            # timeout, never in the accept loop (_Server.get_request), so
-            # a client that never finishes it holds only its own thread.
+            # TLS wrap and handshake here, in the connection's own thread
+            # with its timeout, never in the accept loop, so a client that
+            # never finishes it holds only its own thread.
             self.request.settimeout(REQUEST_TIMEOUT)
-            if isinstance(self.request, ssl.SSLSocket):
-                self.request.do_handshake()
+            tls = getattr(self.server, "tls", None)
+            if tls is not None:
+                if _plain_http_first(self.request):
+                    # A plain HTTP request on the TLS port: answer it in
+                    # plain HTTP with where to go (parse_request), rather
+                    # than close it without a word.
+                    self._plain_on_tls = True
+                else:
+                    sock = tls.context.wrap_socket(
+                        self.request, server_side=True, do_handshake_on_connect=False)
+                    self.request, self._wrapped = sock, True
+                    try:
+                        sock.do_handshake()
+                    except BaseException:
+                        sock.close()
+                        raise
             super().setup()
+
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                if self._wrapped:
+                    # the accepted socket was handed to the TLS wrapper, so
+                    # the server's own shutdown_request cannot close it
+                    try:
+                        self.request.close()
+                    except Exception:
+                        pass
+
+        def parse_request(self):
+            if not super().parse_request():
+                return False
+            if self._plain_on_tls:
+                body = dumps({"error": "this agent speaks https", "use": "https"}).encode("utf-8")
+                self.close_connection = True
+                self.send_response(400)
+                self.send_header(SCHEME_HEADER, "https")
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except Exception:
+                    pass
+                return False
+            return True
 
         def log_message(self, fmt, *args):
             if verbose:
@@ -429,8 +490,9 @@ def client_tls_context(environ=None):
 
 
 class _Server(http.server.ThreadingHTTPServer):
-    """ThreadingHTTPServer that wraps each accepted connection in TLS when
-    `tls` is set (handshake deferred to the handler's thread), looks for a
+    """ThreadingHTTPServer that serves TLS when `tls` is set (the handler
+    wraps the connection and shakes hands in its own thread; a plain HTTP
+    request gets a plain 400 naming https, SCHEME_HEADER), looks for a
     renewed certificate between requests, and reports a client's failed
     connection (bad handshake, reset, timeout) as one stderr line under
     --serve-verbose instead of a traceback.
@@ -494,19 +556,6 @@ class _Server(http.server.ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._release(client_address[0])
-
-    def get_request(self):
-        sock, addr = super().get_request()
-        if self.tls is not None:
-            try:
-                sock = self.tls.context.wrap_socket(
-                    sock, server_side=True, do_handshake_on_connect=False)
-            except Exception as e:
-                # socketserver drops a connection on OSError and keeps
-                # serving; anything else would end serve_forever.
-                sock.close()
-                raise OSError(f"tls wrap: {e}") from e
-        return sock, addr
 
     def service_actions(self):
         if self.tls is not None:
@@ -736,6 +785,8 @@ class ClusterMember:
         self.error = None
         self.last_seen_summary = None  # short text kept around after going stale
         self.hist = NodeHistory(hist_len)
+        self.scheme = None       # the scheme _poll_http found ("http"/"https")
+        self.scheme_checked = False
         self._lock = threading.Lock()
 
     def snapshot(self):
@@ -873,7 +924,7 @@ def _short_error(e):
     if "wrong version number" in low or "record layer failure" in low:
         return "not tls"
     if "remote end closed" in low or "connection reset" in low:
-        return "closed (tls?)"
+        return "closed"
     m = re.search(r"HTTP Error (\d+)", s)
     if m:
         return f"http {m.group(1)}"
@@ -898,15 +949,75 @@ def _opener(tls_context=None):
     return urllib.request.build_opener(*handlers)
 
 
+def _healthz(opener, scheme, host, port):
+    with opener.open(urllib.request.Request(f"{scheme}://{host}:{port}/healthz"),
+                     timeout=POLL_TIMEOUT) as resp:
+        resp.read()
+
+
+def _check_scheme(opener, host, port):
+    """Which scheme a plain-HTTP entry's agent speaks, asked of /healthz
+    without the token, so the token never goes out in plain text to an
+    agent that serves TLS. "https" when the agent says so (SCHEME_HEADER)
+    or, for an agent before 5.13.1 that closes a plain request without a
+    word, when a verified TLS /healthz then answers. Raises the poll's
+    error when neither speaks."""
+    try:
+        _healthz(opener, "http", host, port)
+        return "http"
+    except urllib.error.HTTPError as e:
+        if (e.headers.get(SCHEME_HEADER) or "").strip().lower() == "https":
+            return "https"
+        return "http"   # any other HTTP answer is a plain agent (404 on an old one)
+    except Exception as e:
+        if _short_error(e) != "closed":
+            raise
+        try:
+            _healthz(opener, "https", host, port)
+        except Exception as e2:
+            # a TLS agent we cannot trust says more than "closed"
+            raise e2 if _short_error(e2).startswith("tls") else e
+        return "https"
+
+
+def fix_hint(err, entry):
+    """One plain line on what to do about a member's poll error, or None.
+    Page 3 shows it beside "unreachable"."""
+    if not err or not entry or entry.get("kind") != "http":
+        return None
+    port = entry.get("port") or DEFAULT_PORT
+    hints = {
+        "refused": f"no agent on port {port}: on that node run sudo systemctl enable --now spark-smi",
+        "timeout": f"no answer: check the node is up and port {port} is open",
+        "dns": "name not found: use the node's full name or address",
+        "http 403": "token refused: set SPARK_SMI_TOKEN_FILE to the agent's token",
+        "tls cert": "certificate not trusted: set SPARK_SMI_TLS_CA_FILE to its CA",
+        "tls name": "certificate is for another name: use the name on it",
+        "not tls": "the agent speaks plain http: drop https:// from the entry",
+        "closed": "the agent closed the connection: it may be at its connection limit",
+    }
+    return hints.get(err)
+
+
 def _poll_http(member, token, opener=None):
     entry = member.entry
-    scheme = entry.get("scheme") or "http"
-    url = f"{scheme}://{_resolve_host(member)}:{entry['port']}/sample"
+    opener = opener or _opener()
+    host = _resolve_host(member)
+    scheme = getattr(member, "scheme", None) or entry.get("scheme") or "http"
+    if scheme == "http" and not getattr(member, "scheme_checked", False):
+        try:
+            scheme = _check_scheme(opener, host, entry["port"])
+        except Exception as e:
+            member.set_err(_short_error(e))
+            return
+        # sticks for the member's life: never back from https to http
+        member.scheme, member.scheme_checked = scheme, True
+    url = f"{scheme}://{host}:{entry['port']}/sample"
     req = urllib.request.Request(url)
     if token:
         req.add_header("X-Spark-Token", token)
     try:
-        with (opener or _opener()).open(req, timeout=POLL_TIMEOUT) as resp:
+        with opener.open(req, timeout=POLL_TIMEOUT) as resp:
             body = resp.read()
         payload = json.loads(body.decode("utf-8"))
         member.set_ok(from_wire(payload))
@@ -1021,7 +1132,9 @@ class ClusterAggregator:
                 name = name.split(".")[0]
             out.append({"name": name, "sample": sample, "last_ok_ts": last_ok, "error": err,
                         "stale": stale, "is_local": m.is_local, "last_seen_summary": last_seen,
-                        "hist": m.hist})
+                        "hist": m.hist,
+                        "fix": None if m.is_local else fix_hint(err, m.entry),
+                        "scheme": m.scheme or m.entry.get("scheme")})
         return out
 
     def get_member_sample(self, name):

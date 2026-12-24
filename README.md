@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.13.0-blue)
+![Version](https://img.shields.io/badge/version-5.13.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.0/spark-smi_5.13.0_all.deb
-sudo apt install ./spark-smi_5.13.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.1/spark-smi_5.13.1_all.deb
+sudo apt install ./spark-smi_5.13.1_all.deb
 spark-smi -l
 ```
 
@@ -742,6 +742,13 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   its last-seen values) after 3× the poll interval — the render loop never
   blocks on the network; it always draws whatever the background poller last
   collected.
+- A node that cannot be reached says why, with a line on what to do:
+  `refused` (no agent on its port: on that node run
+  `sudo systemctl enable --now spark-smi`, see "Run the agent as a service"),
+  `timeout` (check the node is up and its port is open), `dns` (use the full
+  name or the address), `http 403` (give the viewer the agent's token),
+  `tls cert`, `tls name` and `not tls` (see "TLS"), or `closed` (the agent
+  closed the connection, perhaps at its connection limit).
 - A shared token, if set, is sent as the `X-Spark-Token` header on every
   poll and required by `--serve` on the polled side. Both ends read it the
   same way. With TLS (an `https://host` entry, see "TLS" below) it travels
@@ -856,10 +863,9 @@ SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
   local domain, put both names on it (`node-1` and `node-1.example.com`).
 - **The certificate is always checked**, against the system's CAs, or
   against the CA file alone when `$SPARK_SMI_TLS_CA_FILE` is set. There is
-  no option to skip the check. Page 3 names a failure: `tls cert` (not
-  signed by a CA you trust), `tls name` (wrong name), `not tls` (an
-  `https://` entry for an agent without TLS), `closed (tls?)` (a plain
-  entry for an agent with TLS).
+  no option to skip the check. Page 3 names a failure and what to do
+  about it: `tls cert` (not signed by a CA you trust), `tls name` (wrong
+  name), `not tls` (an `https://` entry for an agent without TLS).
 - **Renewal needs no restart.** The agent looks at both files once a
   minute and loads a changed pair for new connections. If the new pair does
   not load (say, half written), it keeps the old one and tries again. The
@@ -869,8 +875,15 @@ SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
   later on both ends, TLS 1.3 picks the hybrid post-quantum key exchange
   X25519MLKEM768 by itself. DGX OS 7 (Ubuntu 24.04) has OpenSSL 3.0, which
   uses X25519.
-- Plain `host` entries and agents without the variables stay on HTTP, as
-  before. An agent with a token but without TLS says so when it starts.
+- **A plain entry finds a TLS agent by itself.** Before it sends the
+  token to a plain `host` entry, the viewer asks the agent's `/healthz`,
+  without the token. An agent with TLS answers a plain request with
+  "use https" (an older one closes it, and the viewer then tries a
+  checked TLS connection), and the viewer moves that node to HTTPS for as
+  long as it runs. It never moves from HTTPS back to plain HTTP. Writing
+  `https://` in the entry still saves that first request.
+- Agents without the variables stay on HTTP, as before. An agent with a
+  token but without TLS says so when it starts.
 
 Under systemd, see "Run the agent as a service" below for the drop-in
 that adds both files.
@@ -1357,8 +1370,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.0/spark-smi_5.13.0_all.deb
-sudo apt install ./spark-smi_5.13.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.1/spark-smi_5.13.1_all.deb
+sudo apt install ./spark-smi_5.13.1_all.deb
 spark-smi -l
 ```
 

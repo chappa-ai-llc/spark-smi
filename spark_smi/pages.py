@@ -6,6 +6,7 @@ stop the rest of the page from rendering.
 """
 import platform
 import re
+import textwrap
 import time
 
 import psutil
@@ -18,7 +19,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.13.0"
+    VERSION = "5.13.1"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -2525,6 +2526,7 @@ def _build_cluster_cpu_section(y, x0, width, views, metrics, selected_idx, name_
             why = (view.get("error") or "").strip()
             f.add("— unreachable" + (f" ({why})" if why else ""), 6)
             p.add_row(_finish_row(f, 1))
+            _add_fix_rows(p, view, inner - 2, name_w)
             continue
         _cluster_pct_bar(f, m["cpu_pct"], lay["bar"] if lay else 11)
         f.add("  ", 3)
@@ -2828,7 +2830,7 @@ def _build_alerts_panel(y, x0, width, views, metrics, kind):
     return p
 
 
-def _build_topology_panel(y, x0, width, topo, n_nodes):
+def _build_topology_panel(y, x0, width, topo, n_nodes, n_seen=None):
     """The TOPOLOGY panel around topomap.render()'s rows (drawn 1 cell in
     from each border, so the boxes never touch the frame)."""
     bits = [f"{n_nodes} nodes"]
@@ -2839,7 +2841,12 @@ def _build_topology_panel(y, x0, width, topo, n_nodes):
     if topo["rails"]:
         bits.append(f"{topo['rails']} rail{'s' if topo['rails'] != 1 else ''}")
     if not topo["links"] and not topo["buses"]:
-        bits.append("no shared fabric network found")
+        # links come from the nodes' own samples: with fewer than two in
+        # hand, "none found" would be a guess, not a finding
+        if n_seen is not None and n_seen < 2:
+            bits.append("links show once two nodes answer")
+        else:
+            bits.append("no shared fabric network found")
     p = panels.Panel(y, x0, width, title=[("TOPOLOGY", 9), (" " + " · ".join(bits), 3)],
                      title_right=[(f"Σ fabric {term.fmt_rate(topo['bps'], 'bit')}", 3)], kind="top")
     for runs in topo["rows"]:
@@ -2897,6 +2904,18 @@ def page3_prepare(cluster_ctx):
             "summary": summary, "selected": selected_idx}
 
 
+def _add_fix_rows(p, view, avail, name_w):
+    """An unreachable node's fix (cluster.fix_hint, the view's "fix") as
+    rows under its CPU row, word-wrapped, so the whole command shows at
+    any width. Only the CPU section, the first, carries it."""
+    hint = view.get("fix")
+    indent = name_w + 3
+    if not hint or avail - indent < 16:
+        return
+    for line in textwrap.wrap(hint, avail - indent):
+        p.add_row([(1 + indent, line, 5)])
+
+
 def build_page3(cluster_ctx, tier, width, x0=0, height=None, has_perf=False):
     """Builds page 3 (--cluster only): header (3-tab, cluster summary),
     then either the SECTIONS compound frame (<=8 nodes, one row per node
@@ -2949,7 +2968,8 @@ def build_page3(cluster_ctx, tier, width, x0=0, height=None, has_perf=False):
             topo = topomap.render(pairs_by_name, width - 4, spare - 1,
                                   selected_name=(ui.selected_name if ui else None), cache=cache)
             if topo:
-                map_p = _build_topology_panel(y, x0, width, topo, len(views))
+                map_p = _build_topology_panel(y, x0, width, topo, len(views),
+                                              sum(1 for v in views if v.get("sample")))
         if map_p is not None:
             out.append(map_p); y += map_p.total_height
         built, y = sections(y, "top" if map_p is None else "mid")

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from spark_smi import cluster, clusterpage, panels, term  # noqa: E402
+from spark_smi import cluster, clusterpage, pages, panels, term  # noqa: E402
 
 G = 1024 ** 3
 
@@ -140,6 +140,22 @@ class LayoutTest(unittest.TestCase):
         self._assert_fills(built, 67)
         titles = ["".join(t for t, _ in p.title or []) for p in built]
         self.assertTrue(any(t.startswith("node-2 ▲ unreachable") for t in titles))
+
+    def test_silent_node_shows_its_fix(self):
+        views = _views(2)
+        views[1].update(stale=True, error="refused",
+                        fix=cluster.fix_hint("refused", {"kind": "http", "port": 8817}))
+        info = clusterpage.node_info(views[1], None)
+        v = {"gpu": 5, "cpu": 3, "pwr": 2, "fab": 2, "mem": 2, "temp": 2, "procs": 3, "heat": 0}
+        p = clusterpage._build_column(0, 0, clusterpage.COL_MIN_W, info, v, 300, False, [])
+        self.assertEqual(len(p.rows), clusterpage.column_rows(info, v))
+        text = " ".join(seg[1] for segs, _ in p.rows for seg in segs)
+        self.assertIn("systemctl enable --now spark-smi", " ".join(text.split()))
+        self._assert_fills(_build(views, 240, 67), 67)
+        built = pages.build_page3({"name": "lab", "views": views, "rate": 1.0, "ui": cluster.ClusterUI()},
+                                  "standard", 100, 0, 40)
+        rows = [" ".join(str(seg[-2]) for seg in segs) for b in built for segs, _ in b.rows]
+        self.assertTrue(any("systemctl enable --now spark-smi" in r for r in rows))
 
     def test_short_history_falls_back_to_the_sample(self):
         views = _views(2, polls=1)
