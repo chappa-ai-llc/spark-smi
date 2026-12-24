@@ -130,6 +130,44 @@ class Source(unittest.TestCase):
             release.check_source(self.root, "v1.2.0")
 
 
+class PrivateReferences(unittest.TestCase):
+    def test_each_kind_is_found(self):
+        for text in ("at 10.1.2.3.", "`192.168.1.20:8817`", "172.31.0.1", "100.64.3.4",
+                     "fe80::1", "[fd00:1::2]:8817", "on box.lan", "https://a.b.internal/x",
+                     "spark-ab12.local.", "/home/alice/x", "(/Users/alice)",
+                     "C:\\Users\\alice"):
+            with self.subTest(text):
+                found = release.private_references("ok\n" + text)
+                self.assertEqual([f[0] for f in found], [2], found)
+
+    def test_public_text_passes(self):
+        for text in ("(#28)", "127.0.0.1:8817 and 0.0.0.0", "192.0.2.1", "2001:db8::1",
+                     "::1", "`https://node-1` or gpu.example.com", "~/.local/share/spark-smi",
+                     "/etc/spark-smi/token", "13.615.71", "at 12:30:45", "a::b",
+                     "172.32.0.1", "homes.localized.example"):
+            with self.subTest(text):
+                self.assertEqual(release.private_references(text), [])
+
+    def test_check_source_stops_and_says_where(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_source(Path(d))
+            log = Path(d) / "CHANGELOG.md"
+            log.write_text(CHANGELOG.replace("- Thing.", "- Thing on 10.0.0.5."))
+            with self.assertRaisesRegex(release.ReleaseError, r"line 3 .*10\.0\.0\.5"):
+                release.check_source(Path(d), "1.2.0")
+
+    def test_older_entries_do_not_stop_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_source(Path(d))
+            log = Path(d) / "CHANGELOG.md"
+            log.write_text(CHANGELOG.replace("- Older.", "- Older on 10.0.0.5."))
+            self.assertIn("Thing", release.check_source(Path(d), "1.2.0"))
+
+    def test_this_repos_changelog_is_clean(self):
+        text = (release.REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(release.private_references(text), [])
+
+
 class Tokens(unittest.TestCase):
     def test_unset_fails(self):
         with mock.patch.dict(os.environ, clear=True), \
