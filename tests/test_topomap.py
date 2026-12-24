@@ -214,5 +214,20 @@ class Page3Test(unittest.TestCase):
         self.assertIn("peak", cpu_row[-14:])
 
 
+
+class TopologyNoteTest(unittest.TestCase):
+    """The panel's note: "none found" only once two nodes have answered."""
+
+    def _title(self, n_seen):
+        from spark_smi import pages
+        topo = {"links": 0, "buses": 0, "rails": 0, "rows": [], "bps": 0}
+        p = pages._build_topology_panel(0, 0, 100, topo, 2, n_seen)
+        return "".join(t for t, _ in p.title)
+
+    def test_silent_peer_is_not_called_no_network(self):
+        self.assertIn("links show once two nodes answer", self._title(1))
+        self.assertIn("no shared fabric network found", self._title(2))
+
+
 if __name__ == "__main__":
     unittest.main()

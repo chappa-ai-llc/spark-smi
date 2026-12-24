@@ -89,6 +89,11 @@ class Dashboard(unittest.TestCase):
                 for t in p["targets"]:
                     self.assertEqual(t["datasource"]["uid"], "${datasource}")
 
+    def test_data_source_starts_on_the_default(self):
+        # an empty "current" left the picker blank after an import
+        ds = next(v for v in self.dash["templating"]["list"] if v["name"] == "datasource")
+        self.assertEqual(ds["current"].get("value"), "default")
+
     def test_every_panel_has_a_unit(self):
         for p in self.panels:
             with self.subTest(panel=p["title"]):

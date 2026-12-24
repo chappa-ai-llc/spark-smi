@@ -92,6 +92,28 @@ def stop_server(httpd):
     httpd.server_close()
 
 
+class FixHintTest(unittest.TestCase):
+    def test_hints(self):
+        e = {"kind": "http", "port": 8817}
+        self.assertIn("systemctl enable --now spark-smi", cluster.fix_hint("refused", e))
+        self.assertIn("8817", cluster.fix_hint("timeout", e))
+        self.assertIn("SPARK_SMI_TOKEN_FILE", cluster.fix_hint("http 403", e))
+        self.assertIn("SPARK_SMI_TLS_CA_FILE", cluster.fix_hint("tls cert", e))
+        self.assertIsNone(cluster.fix_hint(None, e))
+        self.assertIsNone(cluster.fix_hint("refused", {"kind": "ssh"}))
+        self.assertIsNone(cluster.fix_hint("something odd", e))
+
+    def test_refused_is_checked_again(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        m = _Member({"kind": "http", "scheme": "http", "host": "127.0.0.1", "port": port, "raw": "x"})
+        cluster._poll_http(m, TOKEN)
+        self.assertEqual(m.err, "refused")
+        self.assertFalse(getattr(m, "scheme_checked", False))
+
+
 class ParseEntryTest(unittest.TestCase):
     def test_forms(self):
         p = cluster._parse_entry
@@ -186,10 +208,61 @@ class TlsServerTest(unittest.TestCase):
     def test_name_not_on_the_certificate_is_refused(self):
         self.assertEqual(self.poll(host="127.0.0.1").err, "tls name")
 
-    def test_plain_http_to_a_tls_agent_fails(self):
+    def test_plain_entry_to_a_tls_agent_moves_to_https(self):
         m = self.poll(scheme="http")
-        self.assertIsNone(m.ok)
-        self.assertEqual(m.err, "closed (tls?)")
+        self.assertIsNone(m.err)
+        self.assertEqual(m.ok["node"], "node-1")
+        self.assertEqual(m.scheme, "https")
+
+    def test_plain_request_to_a_tls_agent_is_told_https(self):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(b"GET /sample HTTP/1.1\r\nHost: x\r\n\r\n")
+            got = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                got += chunk
+        head = got.split(b"\r\n\r\n", 1)[0].decode()
+        self.assertTrue(head.startswith("HTTP/1.1 400"), head)
+        self.assertIn("X-Spark-Scheme: https", head)
+        self.assertNotIn(b"node-1", got)   # no sample over plain text
+
+    def test_token_never_goes_out_in_plain_text(self):
+        sent = []
+        real = cluster._opener(self.ca_ctx)
+
+        class Recorder:
+            def open(self, req, timeout=None):
+                sent.append((req.full_url, req.get_header("X-spark-token")))
+                return real.open(req, timeout=timeout)
+
+        m = _Member({"kind": "http", "scheme": "http", "host": "localhost", "port": self.port, "raw": "x"})
+        cluster._poll_http(m, TOKEN, Recorder())
+        cluster._poll_http(m, TOKEN, Recorder())
+        self.assertIsNone(m.err)
+        plain = [t for u, t in sent if u.startswith("http://")]
+        self.assertEqual(plain, [None])                 # one probe, no token
+        self.assertEqual([u.split("/")[-1] for u, _ in sent], ["healthz", "sample", "sample"])
+
+    def test_older_tls_agent_that_closes_is_found_too(self):
+        # agents before 5.13.1 close a plain request without a word
+        with mock.patch.object(cluster, "_plain_http_first", return_value=False):
+            m = self.poll(scheme="http")
+            self.assertIsNone(m.err)
+            self.assertEqual(m.scheme, "https")
+            m = self.poll(scheme="http", ctx=cluster.client_tls_context({}))
+            self.assertEqual(m.err, "tls cert")         # TLS, but not trusted
+            self.assertFalse(getattr(m, "scheme_checked", False))
+
+    def test_plain_entry_to_a_plain_agent_stays_http(self):
+        plain = start_server(None)
+        self.addCleanup(stop_server, plain)
+        m = _Member({"kind": "http", "scheme": "http", "host": "localhost",
+                     "port": plain.server_address[1], "raw": "x"})
+        cluster._poll_http(m, TOKEN, cluster._opener(self.ca_ctx))
+        self.assertIsNone(m.err)
+        self.assertEqual(m.scheme, "http")
 
     def test_https_to_a_plain_agent_says_not_tls(self):
         plain = start_server(None)

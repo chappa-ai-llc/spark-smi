@@ -24,6 +24,7 @@ braille: build_page3_large() returns None and page 3 keeps its normal
 layout. Panels only, no curses calls, every colour through a slot.
 """
 import math
+import textwrap
 import time
 
 from . import bigpage, cluster, pages, panels, term, topomap
@@ -146,11 +147,18 @@ def gpu_heights(n_g, budget):
     return [max(_MIN["gpu"], each + (1 if i < rest else 0)) for i in range(n_g)]
 
 
+def _fix_lines(info):
+    """An unreachable node's fix hint (the view's "fix"), word-wrapped at
+    the narrowest column's width so column_rows needs no width."""
+    hint = (info.get("view") or {}).get("fix")
+    return textwrap.wrap(hint, COL_MIN_W - 3) if hint else []
+
+
 def column_rows(info, v):
     """Content rows of a node's column at chart heights `v` -- the same
     count _build_column adds, so the fitting search needs no drawing."""
     if not info["up"]:
-        return 2
+        return 2 + len(_fix_lines(info))
     r = sum(1 + h for h in gpu_heights(len(info["gpus"]), v["gpu"])) or 1
     r += 1 + v["cpu"]
     if v["mem"] and _enough(info.get("mem_hist")):
@@ -318,6 +326,8 @@ def _build_column(y, x, w, info, v, span, selected, alerts, extra=0):
         if last:
             text += f" · last seen: {last}"
         p.add_row([(1, text[:iw - 1], 6)])
+        for line in _fix_lines(info):
+            p.add_row([(1, line[:iw - 1], 5)])
         return p
     W = bigpage._w(span)
     n_g = len(info["gpus"])
@@ -583,7 +593,8 @@ def build_page3_large(cluster_ctx, width, height, x0=0, layout="large", history=
         else:
             pad += dials_h
     if topo is not None:
-        tp = pages._build_topology_panel(y, x0, width, topo, n)
+        tp = pages._build_topology_panel(y, x0, width, topo, n,
+                                         sum(1 for v in pre["views"] if v.get("sample")))
         out.append(tp)
         y += tp.total_height + 1
     alerts = {}
@@ -642,7 +653,8 @@ def _build_alone(view, pre, infos, levels, pairs, sel_name, cache, width, height
         topo = topomap.render(pairs, width - 4, min(cap, 24), selected_name=sel_name, cache=cache) if cap >= 3 else None
         if not topo or not topo["rows"]:
             return None
-        tp = pages._build_topology_panel(y, x0, width, topo, pre["n"])
+        tp = pages._build_topology_panel(y, x0, width, topo, pre["n"],
+                                         sum(1 for v in pre["views"] if v.get("sample")))
         out.append(tp)
         y += tp.total_height + 1
     room = footer_y - y - 2                 # rows inside the heat panel

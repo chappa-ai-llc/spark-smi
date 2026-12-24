@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.13.1] — 2026-12-24
+
+### Fixed
+
+- **A node whose agent uses TLS now shows up from a plain entry.** Listing
+  a TLS agent as `node-1` instead of `https://node-1` used to fail with
+  `closed (tls?)`. The viewer now notices that the agent speaks HTTPS and
+  moves that node to a checked HTTPS connection by itself. It never moves
+  back to plain HTTP. (#28)
+- **An unreachable node says what to do.** Page 3 shows a line under each
+  node it cannot reach, for example "no agent on port 8817: on that node
+  run sudo systemctl enable --now spark-smi" for `refused`. (#28)
+- The topology map no longer says "no shared fabric network found" while
+  only one node has answered; it says the links show once two nodes
+  answer. (#28)
+- **Grafana dashboard:** right after an import, the Data source picker was
+  blank and every panel said No data. It now starts on Grafana's default
+  data source. Disk temperature says why it is empty when no drive reports
+  a temperature. (#28)
+
+### Security
+
+- The viewer no longer sends the token in clear text to an agent that
+  serves TLS. Before its first token request to a plain entry, it asks the
+  agent's health check, which needs no token, which scheme to use. (#28)
+- An agent with TLS answers a plain HTTP request with a short "use https"
+  reply and nothing else, instead of closing the connection. (#28)
+
+**Config changes:** Nothing to do. An `https://` entry still saves the
+viewer one request at start. A node with no agent needs one: put its token
+in `/etc/spark-smi/token` and run `sudo systemctl enable --now spark-smi`
+there. To use the fixed Grafana dashboard, import its new JSON over the old
+one.
+
 ## [5.13.0] — 2026-12-04
 
 ### Added
@@ -848,6 +882,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.13.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.1
 [5.13.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.0
 [5.12.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.1
 [5.12.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.0

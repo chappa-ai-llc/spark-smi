@@ -149,12 +149,17 @@ spark_smi/
                   else $SPARK_SMI_TOKEN; X-Spark-Token or Bearer), and ClusterAggregator — a background
                   poller the render loop never blocks on. TLS (#25):
                   read_tls() ($SPARK_SMI_TLS_CERT_FILE + _KEY_FILE ->
-                  ServerTLS, re-read on mtime change), _Server wraps each
-                  accepted socket and the handler's setup() does the
-                  handshake (never the accept loop); "https://host"
+                  ServerTLS, re-read on mtime change); the handler's
+                  setup() wraps the socket and shakes hands (never the
+                  accept loop), and a plain request on a TLS port gets a
+                  plain 400 with X-Spark-Scheme: https (#28). "https://host"
                   entries poll with client_tls_context() (always
                   verified; $SPARK_SMI_TLS_CA_FILE) through _opener(),
-                  which never follows a redirect. TLSError fails closed.
+                  which never follows a redirect; a plain entry first asks
+                  /healthz without the token (_check_scheme) and moves to
+                  https for good when the agent speaks TLS. fix_hint() is
+                  page 3's one-line fix for a poll error (view["fix"]).
+                  TLSError fails closed.
                   _Server caps open connections (MAX_CONNECTIONS, and
                   MAX_PER_CLIENT per address, #26) in process_request,
                   before any handshake. Also local-domain

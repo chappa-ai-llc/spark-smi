@@ -67,9 +67,12 @@ MIRROR = override("/transmit|write/", {"custom.transformMode": "negative-Y"})
 DASHED = {"custom.lineStyle": {"fill": "dash", "dash": [10, 10]}, "custom.fillOpacity": 0}
 
 
-def timeseries(title, tgts, unit, desc="", lo=None, hi=None, overrides=(), legend_calcs=("lastNotNull", "max")):
+def timeseries(title, tgts, unit, desc="", lo=None, hi=None, overrides=(), legend_calcs=("lastNotNull", "max"),
+               no_value=None):
     defaults = {"unit": unit, "custom": {"lineWidth": 1, "fillOpacity": 10, "showPoints": "never",
                                          "spanNulls": False}}
+    if no_value:
+        defaults["noValue"] = no_value   # why the panel is empty, in place of "No data"
     if lo is not None:
         defaults["min"] = lo
     if hi is not None:
@@ -249,7 +252,9 @@ def sections():
                 "Bps", overrides=[MIRROR], desc="Reads above the line, writes below."), 12, 8),
             (timeseries("Disk temperature",
                         targets((node(sel("disk_temperature_celsius")), "{{node}} {{device}}")),
-                        "celsius"), 6, 8),
+                        "celsius", desc="Only drives with a temperature sensor the kernel shows, "
+                        "most NVMe drives; others have no series.",
+                        no_value="No drive here reports a temperature"), 6, 8),
             (bargauge("Disk space used",
                       targets((node(sel("disk_used_ratio")), "{{node}} {{device}}"), instant=True),
                       "percentunit", thresholds(GREEN, (0.8, "orange"), (0.9, "red")), lo=0, hi=1,
@@ -299,7 +304,10 @@ def variables():
                 "options": [], "regex": ""}
     return {"list": [
         {"type": "datasource", "name": "datasource", "label": "Data source", "query": "prometheus",
-         "refresh": 1, "hide": 0, "regex": "", "options": [], "current": {}},
+         "refresh": 1, "hide": 0, "regex": "", "options": [],
+         # Grafana's default data source: an empty "current" left the
+         # picker blank after an import, and every panel said No data
+         "current": {"selected": True, "text": "default", "value": "default"}},
         query("node", "Node", "label_values(spark_smi_info, node)"),
         # Hidden: the scrape targets of the picked nodes, which every query filters on.
         query("instance", "Instance", 'label_values(spark_smi_info{node=~"$node"}, instance)', hide=2),
