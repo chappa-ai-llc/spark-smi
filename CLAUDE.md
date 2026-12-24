@@ -59,7 +59,10 @@ files named by `PYPI_TOKEN_FILE` and `GITHUB_TOKEN_FILE` (issue #6).
    `app.py`, `pages.py` and `cluster.py`), `version` in `pyproject.toml`,
    the README badge and the README's `.deb` install lines (top and Install
    section). Add `## [X.Y.Z]` and its link line to `CHANGELOG.md`.
-   The script stops before the upload if any of these disagree with the tag.
+   The script stops before the upload if any of these disagree with the tag,
+   or if the new CHANGELOG section holds a private address, an internal host
+   name (`.lan`, `.local`, ...) or a home path (#29). It cannot know a bare
+   private host name, so check for those by eye.
 2. Merge to `main`, because the README's images load from `main`.
 3. Check it, tag it, push the tag:
 

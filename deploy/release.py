@@ -31,6 +31,7 @@ import base64
 import email.parser
 import email.policy
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -119,9 +120,51 @@ def changelog_section(text, version):
     return body
 
 
+# What the public notes must not carry (#29). Patterns only: a list of real
+# private names would itself be public here. This repo's issue numbers are
+# public and stay allowed.
+IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\w)")
+IPV6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+INTERNAL_HOST = re.compile(r"\b[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?"
+                           r"\.(?:local|lan|internal|corp|localdomain|home\.arpa)"
+                           r"(?![\w-]|\.\w)", re.I)
+HOME_PATH = re.compile(r"(?<![\w.~-])/(?:home|Users)/[\w.-]+|\b[a-z]:\\Users\\[\w.-]+", re.I)
+PRIVATE_NETS = [ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+    "100.64.0.0/10", "fc00::/7", "fe80::/10")]
+
+
+def private_references(text):
+    """[(line number in text, what it is, the match)] for each internal
+    address, internal host name and home path."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in (*IPV4.finditer(line), *IPV6.finditer(line)):
+            try:
+                ip = ipaddress.ip_address(m.group(0))
+            except ValueError:
+                continue
+            if any(ip in net for net in PRIVATE_NETS):
+                out.append((n, "private address", m.group(0)))
+        out += [(n, "internal host name", m.group(0)) for m in INTERNAL_HOST.finditer(line)]
+        out += [(n, "home path", m.group(0)) for m in HOME_PATH.finditer(line)]
+    return out
+
+
+def check_notes(notes, version):
+    """Stop the release when its public notes name something private."""
+    found = private_references(notes)
+    if found:
+        raise ReleaseError(
+            f"CHANGELOG.md entry for {version} has private references: "
+            + "; ".join(f"line {n} of the entry: {what} {text!r}" for n, what, text in found)
+            + ". Use placeholders such as node-1, example.com, 192.0.2.1 or ~")
+    return notes
+
+
 def check_source(root, version):
     """The tag, both version literals, the README badge and the README's
-    .deb install line must all agree."""
+    .deb install line must all agree, and the notes name nothing private."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ReleaseError(f"not a release version: {version!r}")
     found = {
@@ -138,8 +181,8 @@ def check_source(root, version):
     wrong = {k: v for k, v in found.items() if v != version}
     if wrong:
         raise ReleaseError(f"version is not {version} in: {wrong}")
-    return changelog_section((root / "CHANGELOG.md").read_text(encoding="utf-8"),
-                             version)
+    return check_notes(changelog_section(
+        (root / "CHANGELOG.md").read_text(encoding="utf-8"), version), version)
 
 
 def read_token(env_name):
