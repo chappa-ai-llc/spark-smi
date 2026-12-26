@@ -37,7 +37,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.14.0"
+    VERSION = "5.15.0"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -365,6 +365,11 @@ def default_token_file():
     return os.path.join(os.path.expanduser("~"), ".config", "spark-smi", "token")
 
 
+def default_ca_file():
+    """The CA certificate --setup-agent --tls leaves for this user's viewer."""
+    return os.path.join(os.path.dirname(default_token_file()), "ca.crt")
+
+
 def read_token(environ=None, default=None):
     """The cluster shared secret and where it came from, as (token, source).
 
@@ -488,11 +493,13 @@ def read_tls(environ=None):
     return ServerTLS(cert, key)
 
 
-def client_tls_context(environ=None):
+def client_tls_context(environ=None, default=None):
     """The SSLContext --cluster's https:// polls use: the certificate is
     always verified (hostname too), against $SPARK_SMI_TLS_CA_FILE alone
-    when it names a CA file (a private CA), else the system trust store.
-    TLS 1.2 at least. An unreadable CA file -> TLSError."""
+    when it names a CA file (a private CA), else the system trust store,
+    plus the CA in the file `default` when it exists (default_ca_file(),
+    passed by --cluster). TLS 1.2 at least. An unreadable CA file ->
+    TLSError."""
     env = os.environ if environ is None else environ
     ca = env.get("SPARK_SMI_TLS_CA_FILE") or None
     try:
@@ -500,6 +507,12 @@ def client_tls_context(environ=None):
     except (OSError, ssl.SSLError) as e:
         why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
         raise TLSError(f"$SPARK_SMI_TLS_CA_FILE: cannot load {ca}: {why}")
+    if not ca and default and os.path.exists(default):
+        try:
+            ctx.load_verify_locations(cafile=default)
+        except (OSError, ssl.SSLError) as e:
+            why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
+            raise TLSError(f"cannot load the CA certificate {default}: {why}")
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
@@ -934,6 +947,8 @@ def _short_error(e):
         return "refused"
     if "timed out" in low or "timeout" in low:
         return "timeout"
+    if "certificate has expired" in low:
+        return "tls expired"
     if "certificate verify failed" in low:
         return "tls name" if "hostname" in low or "ip address mismatch" in low else "tls cert"
     if "wrong version number" in low or "record layer failure" in low:
@@ -1006,7 +1021,9 @@ def fix_hint(err, entry):
         "timeout": f"no answer: check the node is up and port {port} is open",
         "dns": "name not found: use the node's full name or address",
         "http 403": "token refused: run spark-smi --setup-agent --token-from that node, or set SPARK_SMI_TOKEN_FILE",
-        "tls cert": "certificate not trusted: set SPARK_SMI_TLS_CA_FILE to its CA",
+        "tls cert": "certificate not trusted: run spark-smi --setup-agent --tls --token-from that node, "
+                    "or set SPARK_SMI_TLS_CA_FILE to its CA",
+        "tls expired": "certificate expired: renew it, or run spark-smi --setup-agent --tls on that node again",
         "tls name": "certificate is for another name: use the name on it",
         "not tls": "the agent speaks plain http: drop https:// from the entry",
         "closed": "the agent closed the connection: it may be at its connection limit",

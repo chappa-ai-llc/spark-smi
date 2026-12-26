@@ -6,6 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.15.0] — 2026-12-26
+
+### Added
+
+- **`spark-smi --setup-agent --tls` encrypts the agent's traffic.** The
+  first node makes a small private CA and its own certificate. Every other
+  node, with `--token-from`, gets its certificate signed over the same ssh
+  connection that copies the token; private keys never leave their node.
+  Success is reported only after a checked HTTPS connection. Run it again
+  to renew. (#31)
+- Page 3 says when an agent's certificate has expired, and what to do. (#31)
+
+### Changed
+
+- `--cluster` also trusts the CA certificate in
+  `~/.config/spark-smi/ca.crt`, if there is one, when
+  `$SPARK_SMI_TLS_CA_FILE` is not set. (#31)
+
+**Config changes:** Nothing to do. Agents keep serving as they do now until
+you run the command with `--tls`. After that, restart open viewers and give
+Prometheus `scheme: https` and the CA certificate.
+
 ## [5.14.0] — 2026-12-26
 
 ### Added
@@ -906,6 +928,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.15.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.15.0
 [5.14.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.14.0
 [5.13.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.1
 [5.13.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.0

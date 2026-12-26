@@ -6,6 +6,8 @@ from a pip, pipx or venv install as well as the Debian package:
     token  ->  /etc/spark-smi/token (root only)
     code   ->  /usr/local/lib/spark-smi (root-owned; not with the package)
     unit   ->  /etc/systemd/system/spark-smi.service (not with the package)
+    --tls  ->  /etc/spark-smi/agent-tls.pem (root only) and a drop-in of our
+               own; agenttls.py makes the certificate (#31)
 
 It runs as the user and calls sudo for each step that needs root, so the
 user's own install and home stay theirs. The sandboxed service cannot read
@@ -24,12 +26,13 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import time
 
-from . import VERSION, cluster, node
+from . import VERSION, agenttls, cluster, node
 
 PYTHON = "/usr/bin/python3"
 LIB_PARENT = "/usr/local/lib"
@@ -40,9 +43,18 @@ UNIT_PACKAGED = ("/usr/lib/systemd/system/spark-smi.service",
 PACKAGED_INIT = "/usr/lib/spark-smi/spark_smi/__init__.py"
 DROPIN_DIR = "/etc/systemd/system/spark-smi.service.d"
 AGENT_TOKEN = "/etc/spark-smi/token"
+AGENT_PEM = "/etc/spark-smi/agent-tls.pem"   # key and certificate, one atomic file
+TLS_DROPIN_NAME = "setup-agent-tls.conf"
 MARKER = "# Written by spark-smi --setup-agent"
 EXEC_PACKAGED = "ExecStart=/usr/bin/spark-smi --serve"
 EXEC_COPY = f"ExecStart={LIBDIR}/spark-smi --serve"
+
+TLS_DROPIN = f"""{MARKER} --tls (remove with --remove-agent).
+[Service]
+LoadCredential=agent-tls.pem:{AGENT_PEM}
+Environment=SPARK_SMI_TLS_CERT_FILE=%d/agent-tls.pem
+Environment=SPARK_SMI_TLS_KEY_FILE=%d/agent-tls.pem
+"""
 
 LAUNCHER = f"""#!{PYTHON} -I
 # The agent's own copy of spark-smi, made by spark-smi --setup-agent.
@@ -59,6 +71,9 @@ WRITE_TOKEN = ("umask 077; mkdir -p /etc/spark-smi && chmod 700 /etc/spark-smi &
 UNPACK = f"mkdir -p {LIB_PARENT} && rm -rf {LIBDIR}.new && tar -xf - -C {LIB_PARENT}"
 SWAP = (f"rm -rf {LIBDIR}.old; if [ -e {LIBDIR} ]; then mv {LIBDIR} {LIBDIR}.old; fi; "
         f"mv {LIBDIR}.new {LIBDIR} && rm -rf {LIBDIR}.old")
+WRITE_PEM = WRITE_TOKEN.replace(AGENT_TOKEN, AGENT_PEM)
+WRITE_DROPIN = (f"umask 022; mkdir -p {DROPIN_DIR} && cat > {DROPIN_DIR}/{TLS_DROPIN_NAME}.new && "
+                f"mv -f {DROPIN_DIR}/{TLS_DROPIN_NAME}.new {DROPIN_DIR}/{TLS_DROPIN_NAME}")
 WRITE_UNIT = f"umask 022; cat > {UNIT_ETC}.new && mv -f {UNIT_ETC}.new {UNIT_ETC}"
 
 
@@ -154,10 +169,14 @@ def clean_token(text, where):
     return token
 
 
-def fetch_token(host):
-    """The viewer's token from another node, over the user's own ssh."""
+def check_host(host):
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@:-]*", host or ""):
         raise SetupError("--token-from: give a host name ssh can reach, such as node-1")
+
+
+def fetch_token(host):
+    """The viewer's token from another node, over the user's own ssh."""
+    check_host(host)
     try:
         p = subprocess.run(["ssh", "-o", "ConnectTimeout=10", "--", host,
                             "cat .config/spark-smi/token"], stdout=subprocess.PIPE)
@@ -204,13 +223,7 @@ def save_viewer_token(token, replace):
         return None
     if os.path.lexists(path) and not replace:
         return f"Note: {path} holds a different token, so --cluster may be refused. It was left as it is."
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = path + ".new"
-    if os.path.lexists(tmp):
-        os.unlink(tmp)
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-        f.write(token + "\n")
-    os.replace(tmp, path)
+    agenttls.write_private(path, (token + "\n").encode())
     return f"Saved the token for --cluster in {path}."
 
 
@@ -229,18 +242,46 @@ def _port_open():
 
 
 def _dropins():
+    """The drop-ins somebody wrote by hand (ours is not one)."""
     try:
-        return any(n.endswith(".conf") for n in os.listdir(DROPIN_DIR))
+        return sorted(n for n in os.listdir(DROPIN_DIR)
+                      if n.endswith(".conf") and n != TLS_DROPIN_NAME)
     except OSError:
+        return []
+
+
+def _hand_tls():
+    """The hand-written drop-in that already gives the agent TLS, or None."""
+    for n in _dropins():
+        path = os.path.join(DROPIN_DIR, n)
+        if "SPARK_SMI_TLS_" in (_read(path) or ""):
+            return path
+    return None
+
+
+def _tls_on():
+    return os.path.exists(os.path.join(DROPIN_DIR, TLS_DROPIN_NAME))
+
+
+def _tls_answers():
+    """True when the agent completes a handshake a viewer would accept: its
+    certificate signed by the CA --cluster trusts, for this node's name."""
+    try:
+        ctx = ssl.create_default_context(cafile=cluster.default_ca_file())
+        with socket.create_connection(("127.0.0.1", cluster.DEFAULT_PORT), timeout=3) as s:
+            with ctx.wrap_socket(s, server_hostname=node.hostname()):
+                return True
+    except (OSError, ValueError):
         return False
 
 
-def wait_answer(seconds=20):
+def wait_answer(seconds=20, tls=False):
     """True once the service is up and its port has answered twice, a
-    second apart (a crash loop never does)."""
+    second apart (a crash loop never does); with `tls`, over HTTPS."""
+    answers = _tls_answers if tls else _port_open
     good, end = 0, time.monotonic() + seconds
     while time.monotonic() < end:
-        good = good + 1 if _active() and _port_open() else 0
+        good = good + 1 if _active() and answers() else 0
         if good >= 2:
             return True
         time.sleep(1)
@@ -265,7 +306,7 @@ def _agree(question, yes):
         raise SetupError("nothing was changed")
 
 
-def setup(token_from=None, yes=False):
+def setup(token_from=None, yes=False, tls=False):
     _preflight()
     kind = unit_kind()
     if kind == "hand":
@@ -277,6 +318,11 @@ def setup(token_from=None, yes=False):
     if not dropins and not _active() and _port_open():
         raise SetupError(f"something already listens on port {cluster.DEFAULT_PORT}, perhaps an agent "
                          "you started by hand. Stop it, then run this again")
+    if tls and _hand_tls():
+        raise SetupError(f"this agent already has TLS, set up by hand in {_hand_tls()}. Run this without "
+                         "--tls to keep it, or delete that file first")
+    # A plain re-run after an upgrade renews the certificate where it can.
+    tls = tls or (_tls_on() and (token_from is not None or agenttls.has_ca()))
     unit = unit_text() if kind == "copy" else None
     print(f"This sets up the spark-smi agent on {node.hostname()}:")
     print(f"  - the shared token in {AGENT_TOKEN}, readable by root only")
@@ -285,11 +331,26 @@ def setup(token_from=None, yes=False):
         print(f"  - the service in {UNIT_ETC}")
     else:
         print("  - the service from the spark-smi Debian package")
+    if tls:
+        signer = token_from or "this node's own CA"
+        print(f"  - TLS: a key and certificate in {AGENT_PEM}, signed by {signer}")
+        if token_from is None and not agenttls.has_ca():
+            print(f"  - that CA, new, in {agenttls.folder()}; keep ca.key private")
     print(f"  - the service started now and at every boot, on TCP port {cluster.DEFAULT_PORT}")
     print("It uses sudo, which may ask for your password.")
     _agree("Go ahead?", yes)
 
-    copied = fetch_token(token_from) if token_from is not None else None
+    copied = pem = ca = None
+    if tls:
+        if token_from is not None:
+            check_host(token_from)
+            text, ca, pem = agenttls.request(token_from)
+            copied = clean_token(text, f"~/.config/spark-smi/token on {token_from}")
+        else:
+            agenttls.ensure_ca()
+            pem = agenttls.request()[2]
+    elif token_from is not None:
+        copied = fetch_token(token_from)
     new, token, source = choose_token(copied, sys.stdin.isatty() and not yes)
     if kind == "copy":
         root_run(["sh", "-c", UNPACK], data=code_tar())
@@ -306,6 +367,10 @@ def setup(token_from=None, yes=False):
     if new:
         root_run(["sh", "-c", WRITE_TOKEN], data=(new + "\n").encode())
     print(f"Token: {source}.")
+    if pem:
+        root_run(["sh", "-c", WRITE_PEM], data=pem)
+        root_run(["sh", "-c", WRITE_DROPIN], data=TLS_DROPIN.encode())
+        print(f"Certificate: good for {agenttls.CERT_DAYS} days. Running this again renews it.")
     if kind == "copy":
         root_run(["sh", "-c", SWAP])
         root_run(["sh", "-c", WRITE_UNIT], data=unit.encode())
@@ -318,13 +383,18 @@ def setup(token_from=None, yes=False):
     note = save_viewer_token(token, replace=copied is not None)
     if note:
         print(note)
-    if wait_answer():
-        print(f"The agent is running and answers on port {cluster.DEFAULT_PORT}.")
+    if ca:
+        note = agenttls.save_ca(ca)
+        if note:
+            print(note)
+    if wait_answer(tls=bool(pem)):
+        print(f"The agent is running and answers on port {cluster.DEFAULT_PORT}" + (" over HTTPS." if pem else "."))
     elif _active() and dropins:
         print(f"The agent is running. It does not answer on port {cluster.DEFAULT_PORT}; "
               f"a file in {DROPIN_DIR} may set another port.")
     else:
-        print("The agent did not start. Its last messages:", file=sys.stderr)
+        print("The agent is up, but its HTTPS answer did not pass the check a viewer makes. Its last messages:"
+              if pem and _active() else "The agent did not start. Its last messages:", file=sys.stderr)
         root_run(["journalctl", "-u", "spark-smi", "-n", "15", "--no-pager"], check=False)
         return 1
 
@@ -335,11 +405,11 @@ def setup(token_from=None, yes=False):
         if m and m.group(1) != VERSION:
             print(f"The agent runs the Debian package's spark-smi {m.group(1)}; this command is {VERSION}. "
                   "Install the matching .deb to update the agent.")
-    if not dropins:
-        print("The token and samples cross the network in clear text until you add TLS "
-              "(README, \"Run the agent as a service\").")
+    if not dropins and not pem and not _tls_on():
+        print("The token and samples cross the network in clear text. Run this again with --tls to encrypt them.")
     me = node.hostname()
-    print(f"\nOn each other node:  spark-smi --setup-agent --token-from {me}")
+    opt = " --tls" if pem else ""
+    print(f"\nOn each other node:  spark-smi --setup-agent{opt} --token-from {token_from or me}")
     print(f"Then watch them all: spark-smi -l --page 3 --cluster {me},<other node>")
     return 0
 
@@ -356,18 +426,21 @@ def remove(yes=False):
     print(f"This stops the spark-smi agent on {node.hostname()} and keeps it off at boot.")
     _agree("Go ahead?", yes)
     root_run(["systemctl", "disable", "--now", "spark-smi"])
-    if ours:
-        root_run(["rm", "-rf", UNIT_ETC, LIBDIR])
+    gone = [UNIT_ETC, LIBDIR] if ours else []
+    if _tls_on():
+        gone += [f"{DROPIN_DIR}/{TLS_DROPIN_NAME}", AGENT_PEM]
+    if gone:
+        root_run(["rm", "-rf"] + gone)
         root_run(["systemctl", "daemon-reload"])
     print(f"The agent is off. Its token stays in {AGENT_TOKEN}.")
     return 0
 
 
-def run(action, token_from=None, yes=False):
+def run(action, token_from=None, yes=False, tls=False):
     """app.main()'s entry: the exit status, every refusal one plain line."""
     try:
-        return remove(yes) if action == "remove" else setup(token_from, yes)
-    except SetupError as e:
+        return remove(yes) if action == "remove" else setup(token_from, yes, tls)
+    except (SetupError, agenttls.CertError) as e:
         print(f"--{action}-agent: {e}.", file=sys.stderr)
     except (KeyboardInterrupt, EOFError):
         print("\nstopped.", file=sys.stderr)
