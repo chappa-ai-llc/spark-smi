@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.15.0"
+    VERSION = "5.16.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -118,6 +118,12 @@ Usage: spark-smi [options]
                    (needs openssl). Run it again to renew
   --remove-agent   stop that service and keep it off (the token stays)
   -y, --yes        with either: do not ask
+  --trust HOST     let --cluster trust the certificate HOST's agent shows,
+                   for one that is self-signed or from a CA you lack. It
+                   shows the names, dates and fingerprint, and asks first
+  --fingerprint SHA256
+                   with --trust: do not ask; trust it only if this is its
+                   SHA-256 fingerprint
   --serve-verbose  log one line per request to stderr (--serve only)
   --share-tasks    with --serve or --json: add this node's GPU processes
                    (session, user, numbers; no command lines) to the
@@ -135,7 +141,8 @@ Usage: spark-smi [options]
                    "https://host[:port]" polls over TLS, the certificate
                    checked against the system's CAs and
                    ~/.config/spark-smi/ca.crt, or only the CA file named
-                   by $SPARK_SMI_TLS_CA_FILE. The token comes from
+                   by $SPARK_SMI_TLS_CA_FILE; --trust adds one agent's own.
+                   The token comes from
                    $SPARK_SMI_TOKEN_FILE, else ~/.config/spark-smi/token. Bare
                    --cluster (no value) tries ~/.config/spark-smi/cluster.
                    With 2+ members, page 4 (fabric validation) becomes
@@ -272,6 +279,7 @@ def _parse_args(argv):
             "serve_verbose": False, "share_tasks": False, "share_args": False,
             "cluster": _UNSET, "node_name": None,
             "agent": None, "token_from": None, "yes": False, "tls": False,
+            "trust": None, "fingerprint": None,
             "shot": None, "size": None, "warmup": 0.0, "background": None,
             "graphs": None, "history": None, "preset": None, "view": None, "version": False, "unknown": None}
     i = 0
@@ -323,6 +331,9 @@ def _parse_args(argv):
             opts["agent"] = a[2:-len("-agent")]
         elif a == "--token-from":
             opts["token_from"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 1
+        elif a in ("--trust", "--fingerprint"):
+            opts[a[2:]] = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
         elif a == "--tls":
             opts["tls"] = True
@@ -1683,6 +1694,12 @@ def main():
     if opts["agent"]:
         from . import agentsetup
         sys.exit(agentsetup.run(opts["agent"], opts["token_from"], opts["yes"], opts["tls"]))
+    if opts["fingerprint"] is not None and opts["trust"] is None:
+        print("--fingerprint: only means something with --trust", file=sys.stderr)
+        sys.exit(1)
+    if opts["trust"] is not None:
+        from . import trust
+        sys.exit(trust.run(opts["trust"], opts["fingerprint"]))
 
     # --theme flag wins over $SPARK_SMI_THEME wins over the "spark" default
     # set_theme() already applied at import. Resolved (and applied) here,
@@ -1845,10 +1862,10 @@ def main():
             sys.exit(1)
         token, _source = _token_or_exit("--cluster", cluster.default_token_file())
         tls_ctx = None
-        ca = cluster.default_ca_file()
-        if (os.environ.get("SPARK_SMI_TLS_CA_FILE") or os.path.exists(ca)
+        ca, kept = cluster.default_ca_file(), cluster.default_trusted_file()
+        if (os.environ.get("SPARK_SMI_TLS_CA_FILE") or os.path.exists(ca) or os.path.exists(kept)
                 or any(e.get("scheme") == "https" for e in entries)):
-            tls_ctx = _tls_or_exit("--cluster", lambda: cluster.client_tls_context(default=ca))
+            tls_ctx = _tls_or_exit("--cluster", lambda: cluster.client_tls_context(default=ca, trusted=kept))
         aggregator = cluster.ClusterAggregator(entries, state, rate=opts["rate"], token=token,
                                                tls_context=tls_ctx)
         cluster_ctx = {"name": cname, "aggregator": aggregator, "ui": cluster.ClusterUI()}

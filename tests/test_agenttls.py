@@ -222,6 +222,8 @@ class Pieces(unittest.TestCase):
 
     def test_unreadable_default_ca_fails_closed(self):
         with tempfile.NamedTemporaryFile() as f:
+            f.write(b"not a certificate\n")
+            f.flush()
             with self.assertRaisesRegex(cluster.TLSError, re.escape(f.name)):
                 cluster.client_tls_context({}, default=f.name)
 

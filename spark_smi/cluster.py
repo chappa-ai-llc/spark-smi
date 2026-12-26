@@ -37,7 +37,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.15.0"
+    VERSION = "5.16.0"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -370,6 +370,17 @@ def default_ca_file():
     return os.path.join(os.path.dirname(default_token_file()), "ca.crt")
 
 
+def default_trusted_file():
+    """The agents' own certificates the user agreed to with --trust (#32)."""
+    return os.path.join(os.path.dirname(default_token_file()), "trusted.crt")
+
+
+def trust_leaf(ctx):
+    """Let a loaded certificate vouch for itself even when it is not
+    self-signed. X509_V_FLAG_PARTIAL_CHAIN; ssl names it from Python 3.10."""
+    ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000)
+
+
 def read_token(environ=None, default=None):
     """The cluster shared secret and where it came from, as (token, source).
 
@@ -493,26 +504,38 @@ def read_tls(environ=None):
     return ServerTLS(cert, key)
 
 
-def client_tls_context(environ=None, default=None):
+def _load_ca(ctx, path, what):
+    """Add the certificates in `path` to ctx; False when there are none (no
+    file, or an empty one: it can only mean less trust, never more)."""
+    try:
+        if not os.path.exists(path) or not os.path.getsize(path):
+            return False
+        ctx.load_verify_locations(cafile=path)
+        return True
+    except (OSError, ssl.SSLError) as e:
+        why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
+        raise TLSError(f"cannot load {what} {path}: {why}. Delete or replace that file")
+
+
+def client_tls_context(environ=None, default=None, trusted=None):
     """The SSLContext --cluster's https:// polls use: the certificate is
     always verified (hostname too), against $SPARK_SMI_TLS_CA_FILE alone
     when it names a CA file (a private CA), else the system trust store,
     plus the CA in the file `default` when it exists (default_ca_file(),
-    passed by --cluster). TLS 1.2 at least. An unreadable CA file ->
-    TLSError."""
+    passed by --cluster). Either way the certificates in the file `trusted`
+    (default_trusted_file()) are added: the user agreed to each by name.
+    TLS 1.2 at least. An unreadable CA file -> TLSError."""
     env = os.environ if environ is None else environ
     ca = env.get("SPARK_SMI_TLS_CA_FILE") or None
     try:
         ctx = ssl.create_default_context(cafile=ca)
     except (OSError, ssl.SSLError) as e:
         why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
-        raise TLSError(f"$SPARK_SMI_TLS_CA_FILE: cannot load {ca}: {why}")
-    if not ca and default and os.path.exists(default):
-        try:
-            ctx.load_verify_locations(cafile=default)
-        except (OSError, ssl.SSLError) as e:
-            why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
-            raise TLSError(f"cannot load the CA certificate {default}: {why}")
+        raise TLSError(f"$SPARK_SMI_TLS_CA_FILE: cannot load {ca}: {why}. Unset the variable if you no longer need it")
+    if not ca and default:
+        _load_ca(ctx, default, "the CA certificate")
+    if trusted and _load_ca(ctx, trusted, "the trusted certificates"):
+        trust_leaf(ctx)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
@@ -1016,13 +1039,13 @@ def fix_hint(err, entry):
     if not err or not entry or entry.get("kind") != "http":
         return None
     port = entry.get("port") or DEFAULT_PORT
+    name = (entry.get("host") or "HOST") + ("" if port == DEFAULT_PORT else f":{port}")
     hints = {
         "refused": f"no agent on port {port}: on that node run spark-smi --setup-agent",
         "timeout": f"no answer: check the node is up and port {port} is open",
         "dns": "name not found: use the node's full name or address",
-        "http 403": "token refused: run spark-smi --setup-agent --token-from that node, or set SPARK_SMI_TOKEN_FILE",
-        "tls cert": "certificate not trusted: run spark-smi --setup-agent --tls --token-from that node, "
-                    "or set SPARK_SMI_TLS_CA_FILE to its CA",
+        "http 403": f"token refused: here, run spark-smi --setup-agent --token-from {entry.get('host') or 'HOST'}, or set SPARK_SMI_TOKEN_FILE",
+        "tls cert": f"certificate not trusted: here, run spark-smi --trust {name}",
         "tls expired": "certificate expired: run the same spark-smi --setup-agent --tls command on that node again",
         "tls name": "certificate is for another name: use the name on it",
         "not tls": "the agent speaks plain http: drop https:// from the entry",
