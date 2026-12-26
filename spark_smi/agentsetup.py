@@ -45,6 +45,7 @@ DROPIN_DIR = "/etc/systemd/system/spark-smi.service.d"
 AGENT_TOKEN = "/etc/spark-smi/token"
 AGENT_PEM = "/etc/spark-smi/agent-tls.pem"   # key and certificate, one atomic file
 TLS_DROPIN_NAME = "setup-agent-tls.conf"
+TASKS_DROPIN_NAME = "setup-agent-tasks.conf"
 MARKER = "# Written by spark-smi --setup-agent"
 EXEC_PACKAGED = "ExecStart=/usr/bin/spark-smi --serve"
 EXEC_COPY = f"ExecStart={LIBDIR}/spark-smi --serve"
@@ -54,6 +55,13 @@ TLS_DROPIN = f"""{MARKER} --tls (remove with --remove-agent).
 LoadCredential=agent-tls.pem:{AGENT_PEM}
 Environment=SPARK_SMI_TLS_CERT_FILE=%d/agent-tls.pem
 Environment=SPARK_SMI_TLS_KEY_FILE=%d/agent-tls.pem
+"""
+
+# ExecStart twice: a drop-in must clear the unit's own before it sets another.
+TASKS_DROPIN = MARKER + """ --share-tasks (stop with --setup-agent --no-share-tasks).
+[Service]
+ExecStart=
+%s --share-tasks%s
 """
 
 LAUNCHER = f"""#!{PYTHON} -I
@@ -74,6 +82,7 @@ SWAP = (f"rm -rf {LIBDIR}.old; if [ -e {LIBDIR} ]; then mv {LIBDIR} {LIBDIR}.old
 WRITE_PEM = WRITE_TOKEN.replace(AGENT_TOKEN, AGENT_PEM)
 WRITE_DROPIN = (f"umask 022; mkdir -p {DROPIN_DIR} && cat > {DROPIN_DIR}/{TLS_DROPIN_NAME}.new && "
                 f"mv -f {DROPIN_DIR}/{TLS_DROPIN_NAME}.new {DROPIN_DIR}/{TLS_DROPIN_NAME}")
+WRITE_TASKS = WRITE_DROPIN.replace(TLS_DROPIN_NAME, TASKS_DROPIN_NAME)
 WRITE_UNIT = f"umask 022; cat > {UNIT_ETC}.new && mv -f {UNIT_ETC}.new {UNIT_ETC}"
 
 
@@ -242,10 +251,10 @@ def _port_open():
 
 
 def _dropins():
-    """The drop-ins somebody wrote by hand (ours is not one)."""
+    """The drop-ins somebody wrote by hand (ours are not)."""
     try:
         return sorted(n for n in os.listdir(DROPIN_DIR)
-                      if n.endswith(".conf") and n != TLS_DROPIN_NAME)
+                      if n.endswith(".conf") and n not in (TLS_DROPIN_NAME, TASKS_DROPIN_NAME))
     except OSError:
         return []
 
@@ -257,6 +266,21 @@ def _hand_tls():
         if "SPARK_SMI_TLS_" in (_read(path) or ""):
             return path
     return None
+
+
+def _hand_exec():
+    """The hand-written drop-in that sets the agent's command, or None."""
+    for n in _dropins():
+        path = os.path.join(DROPIN_DIR, n)
+        if re.search(r"^\s*ExecStart\s*=", _read(path) or "", re.M):
+            return path
+    return None
+
+
+def _shared():
+    """What our drop-in shares now: None, "tasks" or "args"."""
+    text = _read(os.path.join(DROPIN_DIR, TASKS_DROPIN_NAME))
+    return None if text is None else "args" if "--share-args" in text else "tasks"
 
 
 def _tls_on():
@@ -306,7 +330,8 @@ def _agree(question, yes):
         raise SetupError("nothing was changed")
 
 
-def setup(token_from=None, yes=False, tls=False):
+def setup(token_from=None, yes=False, tls=False, share=None):
+    """`share`: "tasks", "args", "off", or None to leave it as it is."""
     _preflight()
     kind = unit_kind()
     if kind == "hand":
@@ -321,6 +346,13 @@ def setup(token_from=None, yes=False, tls=False):
     if tls and _hand_tls():
         raise SetupError(f"this agent already has TLS, set up by hand in {_hand_tls()}. Run this without "
                          "--tls to keep it, or delete that file first")
+    had = _shared()
+    # Kept on a plain re-run, and written again: a node that moved between
+    # the pip copy and the package has another command to start.
+    share = had if share is None else None if share == "off" else share
+    if share and _hand_exec():
+        raise SetupError(f"the agent's command is set by hand in {_hand_exec()}. Add --share-tasks to its "
+                         "ExecStart line there, then restart the service")
     # A plain re-run after an upgrade renews the certificate where it can.
     tls = tls or (_tls_on() and token_from is None and agenttls.has_ca())
     unit = unit_text() if kind == "copy" else None
@@ -339,6 +371,11 @@ def setup(token_from=None, yes=False, tls=False):
         if token_from is not None and agenttls.has_ca():
             print(f"  - this node's own CA is set aside (kept as .old): nodes it signed must be set up "
                   f"again with --token-from {token_from}")
+    if share:
+        print("  - this node's GPU processes shown to the nodes that hold the token: session, user, numbers"
+              + (" and command lines, which can carry passwords" if share == "args" else ", no command lines"))
+    elif had:
+        print("  - this node's GPU processes no longer shared")
     print(f"  - the service started now and at every boot, on TCP port {cluster.DEFAULT_PORT}")
     print("It uses sudo, which may ask for your password.")
     _agree("Go ahead?", yes)
@@ -380,6 +417,11 @@ def setup(token_from=None, yes=False, tls=False):
     elif os.path.exists(UNIT_ETC):
         # ours, from before the package was installed: it hides the package's
         root_run(["rm", "-rf", UNIT_ETC, LIBDIR])
+    if share:
+        text = TASKS_DROPIN % (EXEC_COPY if kind == "copy" else EXEC_PACKAGED, " --share-args" if share == "args" else "")
+        root_run(["sh", "-c", WRITE_TASKS], data=text.encode())
+    elif had:
+        root_run(["rm", "-f", f"{DROPIN_DIR}/{TASKS_DROPIN_NAME}"])
     root_run(["systemctl", "daemon-reload"])
     root_run(["systemctl", "enable", "spark-smi"])
     root_run(["systemctl", "restart", "spark-smi"])
@@ -451,6 +493,8 @@ def remove(yes=False):
     gone = [UNIT_ETC, LIBDIR] if ours else []
     if _tls_on():
         gone += [f"{DROPIN_DIR}/{TLS_DROPIN_NAME}", AGENT_PEM]
+    if _shared():
+        gone.append(f"{DROPIN_DIR}/{TASKS_DROPIN_NAME}")
     if gone:
         root_run(["rm", "-rf"] + gone)
         root_run(["systemctl", "daemon-reload"])
@@ -458,10 +502,10 @@ def remove(yes=False):
     return 0
 
 
-def run(action, token_from=None, yes=False, tls=False):
+def run(action, token_from=None, yes=False, tls=False, share=None):
     """app.main()'s entry: the exit status, every refusal one plain line."""
     try:
-        return remove(yes) if action == "remove" else setup(token_from, yes, tls)
+        return remove(yes) if action == "remove" else setup(token_from, yes, tls, share)
     except (SetupError, agenttls.CertError) as e:
         print(f"--{action}-agent: {e}.", file=sys.stderr)
     except (KeyboardInterrupt, EOFError):

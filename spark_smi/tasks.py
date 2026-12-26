@@ -739,7 +739,7 @@ def flatten(tree, sort="mem", flat=False, filt=""):
 # =========================================================================
 
 READ_ONLY_NOTE = "read-only: {node}'s processes can only be viewed here"
-NOT_SHARED_NOTE = "tasks not shared · start its agent with --share-tasks"
+NOT_SHARED_NOTE = "not shared · there, run spark-smi --setup-agent --share-tasks"
 
 _WIRE_ROOT = ("idx", "id", "name", "util", "mem_used", "mem_total", "enc_util", "dec_util")
 _WIRE_GROUP = ("kind", "key", "label", "detail", "gpu_mem")
