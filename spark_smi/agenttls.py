@@ -129,7 +129,8 @@ def ensure_ca():
         return False
     crt, key = os.path.join(folder(), "ca.crt"), os.path.join(folder(), "ca.key")
     for path, other in ((crt, "ca.key"), (key, "ca.crt")):
-        if os.path.lexists(path):
+        # an empty ca.crt (a copy that failed) is nobody's CA
+        if os.path.lexists(path) and not (path == crt and os.path.isfile(path) and not os.path.getsize(path)):
             raise CertError(f"{path} is here without its {other}. If another node made it, "
                             "add --token-from with that node's name")
     _need_memfd()

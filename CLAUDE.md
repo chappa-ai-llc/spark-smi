@@ -35,7 +35,7 @@ the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
 page 5's session grouping and confirm gate, --serve TLS and https:// polls, page 5's remote tasks (wire cut, merge, read-only gates), --serve's connection caps, page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
-the agent setup command, the layout presets, page 3 views and settings file, the `?` help overlay,
+the agent setup command, --trust, the layout presets, page 3 views and settings file, the `?` help overlay,
 the Grafana dashboard and the changelog-matches-VERSION check) and the Debian package build:
 `python3 -m unittest discover -s deploy` and
 `python3 -m unittest discover -s tests` (the second needs psutil installed). Packaging is setuptools via
@@ -194,6 +194,16 @@ spark_smi/
                   ~/.config/spark-smi, names() for the SAN, request()
                   (key made here, CSR signed by SIGN, fixed shell text run
                   locally or over ssh). Runs the openssl command only.
+  trust.py        --trust HOST [--fingerprint F] (#32): shows an agent's own
+                  certificate, asks, keeps it in ~/.config/spark-smi/
+                  trusted.crt under a "# host:port" line (one per node; a
+                  new one replaces it). cluster.pinned_contexts() builds
+                  one SSLContext per such node, for that node's polls only:
+                  a self-signed certificate is often CA:TRUE and must not
+                  vouch for others. PARTIAL_CHAIN lets a CA-signed leaf
+                  work. Counts even beside $SPARK_SMI_TLS_CA_FILE. Never ca.crt:
+                  ensure_ca() refuses a ca.crt without its key.
+                  agentsetup.offer_trust() calls it after --token-from.
   metrics.py      Prometheus text of a wire payload (render()): --metrics
                   and --serve's GET /metrics (cluster._SampleCache.metrics);
                   flat() names the same series as --csv's columns.

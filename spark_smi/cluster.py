@@ -37,7 +37,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.15.0"
+    VERSION = "5.16.0"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -370,6 +370,53 @@ def default_ca_file():
     return os.path.join(os.path.dirname(default_token_file()), "ca.crt")
 
 
+def default_trusted_file():
+    """The agents' own certificates the user agreed to with --trust (#32)."""
+    return os.path.join(os.path.dirname(default_token_file()), "trusted.crt")
+
+
+_TRUSTED = re.compile(r"(?:^# (\S+)\n)?(-----BEGIN CERTIFICATE-----\n.+?\n-----END CERTIFICATE-----)\n?",
+                      re.S | re.M)
+
+
+def trust_mark(host, port):
+    """The name a --trust certificate is kept under."""
+    return f"{host.lower()}:{port}"
+
+
+def read_trusted(path=None):
+    """[(trust_mark or None, PEM)] of the --trust file; [] when there is
+    none. One without a mark is nobody's, so it is never used."""
+    path = path or default_trusted_file()
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as e:
+        raise TLSError(f"cannot read {path}: {getattr(e, 'strerror', None) or 'it is not text'}")
+    found = [(m.group(1), m.group(2)) for m in _TRUSTED.finditer(text)]
+    if text.strip() and not found:
+        raise TLSError(f"{path} holds no certificate. Delete that file")
+    return found
+
+
+def pinned_contexts(entries, default=None):
+    """{trust_mark: SSLContext} for the --cluster entries that have a
+    --trust certificate. Each context trusts that one certificate besides
+    the usual CAs: a self-signed one is often marked as a CA, and must not
+    vouch for any other node."""
+    kept = {mark: pem for mark, pem in read_trusted() if mark}
+    marks = {trust_mark(e["host"], e["port"]) for e in entries if e["kind"] == "http"}
+    return {m: client_tls_context(default=default, pin=kept[m]) for m in marks if m in kept}
+
+
+def trust_leaf(ctx):
+    """Let a loaded certificate vouch for itself even when it is not
+    self-signed. X509_V_FLAG_PARTIAL_CHAIN; ssl names it from Python 3.10."""
+    ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000)
+
+
 def read_token(environ=None, default=None):
     """The cluster shared secret and where it came from, as (token, source).
 
@@ -493,26 +540,35 @@ def read_tls(environ=None):
     return ServerTLS(cert, key)
 
 
-def client_tls_context(environ=None, default=None):
+def client_tls_context(environ=None, default=None, pin=None):
     """The SSLContext --cluster's https:// polls use: the certificate is
     always verified (hostname too), against $SPARK_SMI_TLS_CA_FILE alone
     when it names a CA file (a private CA), else the system trust store,
-    plus the CA in the file `default` when it exists (default_ca_file(),
-    passed by --cluster). TLS 1.2 at least. An unreadable CA file ->
-    TLSError."""
+    plus the CA in the file `default` when it exists and is not empty
+    (default_ca_file(), passed by --cluster). Either way `pin`, a PEM
+    certificate the user accepted with --trust, is added: use that context
+    for its own node only (pinned_contexts()). TLS 1.2 at least. An unreadable CA file -> TLSError."""
     env = os.environ if environ is None else environ
     ca = env.get("SPARK_SMI_TLS_CA_FILE") or None
     try:
         ctx = ssl.create_default_context(cafile=ca)
     except (OSError, ssl.SSLError) as e:
         why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
-        raise TLSError(f"$SPARK_SMI_TLS_CA_FILE: cannot load {ca}: {why}")
+        raise TLSError(f"$SPARK_SMI_TLS_CA_FILE: cannot load {ca}: {why}. Unset the variable if you no longer need it")
     if not ca and default and os.path.exists(default):
         try:
-            ctx.load_verify_locations(cafile=default)
+            if os.path.getsize(default):
+                ctx.load_verify_locations(cafile=default)
         except (OSError, ssl.SSLError) as e:
             why = getattr(e, "strerror", None) or getattr(e, "reason", None) or str(e)
-            raise TLSError(f"cannot load the CA certificate {default}: {why}")
+            raise TLSError(f"cannot load the CA certificate {default}: {why}. Delete or replace that file")
+    if pin:
+        try:
+            ctx.load_verify_locations(cadata=pin)
+        except (ValueError, ssl.SSLError):
+            raise TLSError(f"{default_trusted_file()} holds a damaged certificate. Delete that file, "
+                           "then run --trust again")
+        trust_leaf(ctx)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
@@ -1016,13 +1072,13 @@ def fix_hint(err, entry):
     if not err or not entry or entry.get("kind") != "http":
         return None
     port = entry.get("port") or DEFAULT_PORT
+    name = (entry.get("host") or "HOST") + ("" if port == DEFAULT_PORT else f":{port}")
     hints = {
         "refused": f"no agent on port {port}: on that node run spark-smi --setup-agent",
         "timeout": f"no answer: check the node is up and port {port} is open",
         "dns": "name not found: use the node's full name or address",
-        "http 403": "token refused: run spark-smi --setup-agent --token-from that node, or set SPARK_SMI_TOKEN_FILE",
-        "tls cert": "certificate not trusted: run spark-smi --setup-agent --tls --token-from that node, "
-                    "or set SPARK_SMI_TLS_CA_FILE to its CA",
+        "http 403": f"token refused: here, run spark-smi --setup-agent --token-from {entry.get('host') or 'HOST'}, or set SPARK_SMI_TOKEN_FILE",
+        "tls cert": f"certificate not trusted: here, run spark-smi --trust {name}",
         "tls expired": "certificate expired: run the same spark-smi --setup-agent --tls command on that node again",
         "tls name": "certificate is for another name: use the name on it",
         "not tls": "the agent speaks plain http: drop https:// from the entry",
@@ -1094,10 +1150,12 @@ class ClusterAggregator:
     whatever's freshest and marks a member stale once its last_ok_ts is more
     than STALE_MULTIPLIER * rate seconds old (or it's never answered)."""
 
-    def __init__(self, entries, local_state, rate=1.0, token=None, tls_context=None):
+    def __init__(self, entries, local_state, rate=1.0, token=None, tls_context=None, pinned=None):
+        # pinned: pinned_contexts(), the members with a certificate of their own
         self.rate = max(0.1, rate)
         self.token = token
         self._opener = _opener(tls_context)
+        self._pinned = {mark: _opener(ctx) for mark, ctx in (pinned or {}).items()}
         self.local_state = local_state
         here = local_hostname()
         self.members = [ClusterMember(e, is_local=(e["host"].split(".")[0] == here)) for e in entries]
@@ -1110,7 +1168,8 @@ class ClusterAggregator:
             return self._pool.submit(_poll_local, m, self.local_state)
         if m.entry["kind"] == "ssh":
             return self._pool.submit(_poll_ssh, m)
-        return self._pool.submit(_poll_http, m, self.token, self._opener)
+        return self._pool.submit(_poll_http, m, self.token,
+                                 self._pinned.get(trust_mark(m.entry["host"], m.entry["port"]), self._opener))
 
     def poll_once_sync(self, budget=2.0):
         """One blocking round, every member polled concurrently, capped at
