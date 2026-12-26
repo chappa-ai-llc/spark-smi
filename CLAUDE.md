@@ -186,7 +186,14 @@ spark_smi/
                   /usr/local/lib/spark-smi and a MARKER-headed unit in
                   /etc/systemd/system; "hand" (no MARKER) is refused.
                   The viewer's token default is
-                  cluster.default_token_file(), --cluster only.
+                  cluster.default_token_file(), --cluster only; its CA
+                  default is cluster.default_ca_file(). --tls (#31) writes
+                  AGENT_PEM and our own drop-in (TLS_DROPIN_NAME); a
+                  hand-made TLS drop-in (_hand_tls) is refused.
+  agenttls.py     --setup-agent --tls's certificates: the CA in the user's
+                  ~/.config/spark-smi, names() for the SAN, request()
+                  (key made here, CSR signed by SIGN, fixed shell text run
+                  locally or over ssh). Runs the openssl command only.
   metrics.py      Prometheus text of a wire payload (render()): --metrics
                   and --serve's GET /metrics (cluster._SampleCache.metrics);
                   flat() names the same series as --csv's columns.

@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.14.0-blue)
+![Version](https://img.shields.io/badge/version-5.15.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.14.0/spark-smi_5.14.0_all.deb
-sudo apt install ./spark-smi_5.14.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.15.0/spark-smi_5.15.0_all.deb
+sudo apt install ./spark-smi_5.15.0_all.deb
 spark-smi -l
 ```
 
@@ -747,7 +747,7 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   `spark-smi --setup-agent`, see "Run the agent as a service"),
   `timeout` (check the node is up and its port is open), `dns` (use the full
   name or the address), `http 403` (give the viewer the agent's token),
-  `tls cert`, `tls name` and `not tls` (see "TLS"), or `closed` (the agent
+  `tls cert`, `tls expired`, `tls name` and `not tls` (see "TLS"), or `closed` (the agent
   closed the connection, perhaps at its connection limit).
 - A shared token, if set, is sent as the `X-Spark-Token` header on every
   poll and required by `--serve` on the polled side. Both ends read it the
@@ -837,8 +837,10 @@ for you (see "Run the agent as a service"). In a container, use a Docker secret
 ### TLS
 
 Without TLS, the token and the samples cross the network in clear text,
-and anyone on the path can read the token. Give each agent a certificate
-and key and it serves HTTPS instead:
+and anyone on the path can read the token. `spark-smi --setup-agent --tls`
+sets this up for you (see "Run the agent as a service"). To use
+certificates of your own, give each agent a certificate and key and it
+serves HTTPS instead:
 
 ```bash
 SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token \
@@ -864,10 +866,12 @@ SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
   the agent by. If you list a short name and spark-smi finds it under your
   local domain, put both names on it (`node-1` and `node-1.example.com`).
 - **The certificate is always checked**, against the system's CAs, or
-  against the CA file alone when `$SPARK_SMI_TLS_CA_FILE` is set. There is
+  against the CA file alone when `$SPARK_SMI_TLS_CA_FILE` is set. Without
+  it, `--cluster` also trusts `~/.config/spark-smi/ca.crt` if you have one,
+  which `--setup-agent --tls` puts there. There is
   no option to skip the check. Page 3 names a failure and what to do
-  about it: `tls cert` (not signed by a CA you trust), `tls name` (wrong
-  name), `not tls` (an `https://` entry for an agent without TLS).
+  about it: `tls cert` (not signed by a CA you trust), `tls expired`, `tls
+  name` (wrong name), `not tls` (an `https://` entry for an agent without TLS).
 - **Renewal needs no restart.** The agent looks at both files once a
   minute and loads a changed pair for new connections. If the new pair does
   not load (say, half written), it keeps the old one and tries again. The
@@ -893,7 +897,7 @@ that adds both files.
 In a container, use Docker secrets
 (`SPARK_SMI_TLS_KEY_FILE=/run/secrets/spark_smi_tls_key`).
 
-No CA yet? This makes a small private one and a certificate per node. Keep
+No CA yet, and no systemd for `--setup-agent --tls`? This makes a small private one and a certificate per node. Keep
 `ca.key` off the nodes; copy `ca.crt` to every viewer and Prometheus host:
 
 ```bash
@@ -915,9 +919,9 @@ One command sets the agent up as a systemd service that starts at boot,
 whether spark-smi came from pip, pipx, a venv or the `.deb`:
 
 ```bash
-spark-smi --setup-agent                        # on the first node
-spark-smi --setup-agent --token-from node-1    # on each other node
-spark-smi -l --page 3 --cluster node-1,node-2  # then watch them all
+spark-smi --setup-agent --tls                      # on the first node
+spark-smi --setup-agent --tls --token-from node-1  # on each other node
+spark-smi -l --page 3 --cluster node-1,node-2      # then watch them all
 ```
 
 - **Run it without `sudo`.** It lists what it will do, asks once, and calls
@@ -927,6 +931,20 @@ spark-smi -l --page 3 --cluster node-1,node-2  # then watch them all
   over ssh from the other node's `~/.config/spark-smi/token`. It is never
   printed. A copy goes to your own `~/.config/spark-smi/token`, where
   `--cluster` finds it.
+- **`--tls` encrypts it.** The first node makes a small private CA in your
+  `~/.config/spark-smi` (`ca.key`, `ca.crt`) and a certificate for its own
+  agent. With `--token-from`, each other node makes its own key, which never
+  leaves it, and the first node signs its certificate over the same ssh
+  connection. `--cluster` trusts that `ca.crt` by itself, so plain names
+  work. It needs the `openssl` command. Keep `ca.key` private: whoever holds
+  it can pass for an agent.
+- **Renewal.** A certificate lasts 825 days. Run the same command again to
+  renew it, with `--token-from` on every node but the first; page 3 says `tls expired` when one has run out.
+- **Turning on TLS for agents you already run?** Restart any open viewer
+  afterwards, and give Prometheus `scheme: https` and `ca.crt`. A viewer on
+  a machine without an agent needs the token and `ca.crt` copied to its
+  `~/.config/spark-smi`. If you already gave the agent TLS by hand, `--tls`
+  says so and leaves it alone.
 - **From pip, pipx or a venv** the service runs its own root-owned copy of
   spark-smi in `/usr/local/lib/spark-smi`, because it cannot read your home
   folder. After an upgrade, run `spark-smi --setup-agent` again to update it.
@@ -934,7 +952,7 @@ spark-smi -l --page 3 --cluster node-1,node-2  # then watch them all
 - **It stops rather than guess:** it leaves a unit you wrote by hand alone,
   and says so if something else already listens on port 8817. It reports
   success only once the agent answers.
-- **To undo it:** `spark-smi --remove-agent`. The token stays.
+- **To undo it:** `spark-smi --remove-agent`. The token and the CA stay.
 
 **By hand.** The `.deb` installs the unit, `spark-smi.service`, not enabled.
 Put the token in `/etc/spark-smi/token`, then enable it:
@@ -1081,8 +1099,8 @@ panel whose sensor a node lacks stays empty.
    service" above):
 
    ```bash
-   spark-smi --setup-agent                        # on the first Spark
-   spark-smi --setup-agent --token-from node-1    # on each other one
+   spark-smi --setup-agent --tls                      # on the first Spark
+   spark-smi --setup-agent --tls --token-from node-1  # on each other one
    ```
 
    Open TCP port 8817 to your Prometheus or Alloy host only.
@@ -1397,8 +1415,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.14.0/spark-smi_5.14.0_all.deb
-sudo apt install ./spark-smi_5.14.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.15.0/spark-smi_5.15.0_all.deb
+sudo apt install ./spark-smi_5.15.0_all.deb
 spark-smi -l
 ```
 

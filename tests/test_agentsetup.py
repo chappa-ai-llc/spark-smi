@@ -80,8 +80,9 @@ class Pieces(unittest.TestCase):
                 self.assertEqual(a.unit_kind(), "hand")
 
 
-class Flow(unittest.TestCase):
-    """setup() with root_run recorded instead of run."""
+class FlowCase(unittest.TestCase):
+    """setup() with root_run recorded instead of run. `ssh` is what the
+    other node prints, or a function run in ssh's place."""
 
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
@@ -92,6 +93,13 @@ class Flow(unittest.TestCase):
         self.addCleanup(p.stop)
         self.calls, self.agent_token = [], None
         self.mine = os.path.join(self.home.name, ".config", "spark-smi", "token")
+        self.dropins, self.waited_tls = os.path.join(self.home.name, "dropins"), None
+
+    def wait(self, answer):
+        def wait_answer(seconds=20, tls=False):
+            self.waited_tls = tls
+            return answer
+        return wait_answer
 
     def root(self, argv, data=None, capture=False, check=True):
         self.calls.append((argv, data))
@@ -106,6 +114,8 @@ class Flow(unittest.TestCase):
         real = subprocess.run
 
         def run(cmd, **kw):
+            if cmd[0] == "ssh" and callable(ssh):
+                return ssh(real, cmd, kw)
             if cmd[0] == "ssh":
                 return subprocess.CompletedProcess(cmd, 0 if ssh else 255, (ssh or "").encode())
             if cmd[0].endswith(".new/spark-smi"):
@@ -113,8 +123,8 @@ class Flow(unittest.TestCase):
             return real(cmd, **kw)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.multiple(a, _preflight=lambda: None, root_run=self.root, unit_kind=lambda: kind,
-                                 _active=lambda: False, _port_open=lambda: port, _dropins=lambda: False,
-                                 PYTHON=sys.executable, wait_answer=lambda: answer), \
+                                 _active=lambda: False, _port_open=lambda: port, _dropins=lambda: [], DROPIN_DIR=self.dropins,
+                                 PYTHON=sys.executable, wait_answer=self.wait(answer)), \
                 mock.patch.object(a.subprocess, "run", run), \
                 mock.patch.object(sys, "stdin", io.StringIO("")), \
                 mock.patch.object(sys, "argv", ["spark-smi"] + argv), \
@@ -141,6 +151,8 @@ class Flow(unittest.TestCase):
         with open(self.mine) as f:
             return f.read()
 
+
+class Flow(FlowCase):
     def test_fresh_node_gets_token_code_unit_and_start(self):
         code, out, err = self.go(["--setup-agent", "--yes"])
         self.assertEqual((code, err), (0, ""))
@@ -215,7 +227,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.systemctl(), ["disable", "daemon-reload"])
 
     def test_options_that_need_setup(self):
-        for argv in (["--token-from", "node-1"], ["--yes"], ["--remove-agent", "--token-from", "node-1"]):
+        for argv in (["--token-from", "node-1"], ["--yes"], ["--tls"], ["--remove-agent", "--tls"], ["--remove-agent", "--token-from", "node-1"]):
             code, _, err = self.go(argv)
             self.assertEqual(code, 1)
             self.assertIn("--setup-agent", err)
