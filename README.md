@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.15.0-blue)
+![Version](https://img.shields.io/badge/version-5.16.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.15.0/spark-smi_5.15.0_all.deb
-sudo apt install ./spark-smi_5.15.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.16.0/spark-smi_5.16.0_all.deb
+sudo apt install ./spark-smi_5.16.0_all.deb
 spark-smi -l
 ```
 
@@ -692,7 +692,8 @@ spark-smi [options]
                    "@file" -- one entry per line, # comments).
                    "https://host[:port]" polls over TLS, the certificate
                    checked against the system's CAs or the CA file named
-                   by $SPARK_SMI_TLS_CA_FILE. Bare
+                   by $SPARK_SMI_TLS_CA_FILE; --trust adds one agent's
+                   own certificate. Bare
                    --cluster (no value) tries ~/.config/spark-smi/cluster
   -h, --help       show this help and exit
   -V, --version    print the version and exit
@@ -746,8 +747,9 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   `refused` (no agent on its port: on that node run
   `spark-smi --setup-agent`, see "Run the agent as a service"),
   `timeout` (check the node is up and its port is open), `dns` (use the full
-  name or the address), `http 403` (give the viewer the agent's token),
-  `tls cert`, `tls expired`, `tls name` and `not tls` (see "TLS"), or `closed` (the agent
+  name or the address), `http 403` (give the viewer the agent's token:
+  `spark-smi --setup-agent --token-from` that node),
+  `tls cert` (run `spark-smi --trust` with that node's name), `tls expired`, `tls name` and `not tls` (see "TLS"), or `closed` (the agent
   closed the connection, perhaps at its connection limit).
 - A shared token, if set, is sent as the `X-Spark-Token` header on every
   poll and required by `--serve` on the polled side. Both ends read it the
@@ -866,12 +868,27 @@ SPARK_SMI_TLS_CA_FILE=~/.config/spark-smi/ca.crt \
   the agent by. If you list a short name and spark-smi finds it under your
   local domain, put both names on it (`node-1` and `node-1.example.com`).
 - **The certificate is always checked**, against the system's CAs, or
-  against the CA file alone when `$SPARK_SMI_TLS_CA_FILE` is set. Without
+  against the CA file instead when `$SPARK_SMI_TLS_CA_FILE` is set. Without
   it, `--cluster` also trusts `~/.config/spark-smi/ca.crt` if you have one,
-  which `--setup-agent --tls` puts there. There is
+  which `--setup-agent --tls` puts there. Either way, a certificate you
+  accepted with `--trust` (next point) counts for its own node. There is
   no option to skip the check. Page 3 names a failure and what to do
   about it: `tls cert` (not signed by a CA you trust), `tls expired`, `tls
   name` (wrong name), `not tls` (an `https://` entry for an agent without TLS).
+- **A self-signed certificate** needs one command on the viewer's machine:
+
+  ```bash
+  spark-smi --trust node-1
+  ```
+
+  It shows the certificate's names, dates and SHA-256 fingerprint, and asks.
+  Compare the fingerprint with the one node-1 itself shows (it prints the
+  command for that) before you answer. In a script, `--fingerprint SHA256`
+  replaces the question: anything else is refused. The certificate goes in
+  `~/.config/spark-smi/trusted.crt`, under the node's name; delete it there
+  to stop trusting it. Run it again after that node's certificate is
+  renewed. The name must still match, and it counts only for the node name
+  you gave: use the same one with `--cluster`.
 - **Renewal needs no restart.** The agent looks at both files once a
   minute and loads a changed pair for new connections. If the new pair does
   not load (say, half written), it keeps the old one and tries again. The
@@ -928,7 +945,8 @@ spark-smi -l --page 3 --cluster node-1,node-2      # then watch them all
   `sudo` itself. `--yes` skips the question.
 - **The token** is the one the agent already has, else the one you use for
   `--cluster`, else one you paste or a new one. `--token-from` copies it
-  over ssh from the other node's `~/.config/spark-smi/token`. It is never
+  over ssh from the other node's `~/.config/spark-smi/token`, and offers to
+  trust that node's certificate if it is self-signed. The token is never
   printed. A copy goes to your own `~/.config/spark-smi/token`, where
   `--cluster` finds it.
 - **`--tls` encrypts it.** The first node makes a small private CA in your
@@ -1415,8 +1433,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.15.0/spark-smi_5.15.0_all.deb
-sudo apt install ./spark-smi_5.15.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.16.0/spark-smi_5.16.0_all.deb
+sudo apt install ./spark-smi_5.16.0_all.deb
 spark-smi -l
 ```
 

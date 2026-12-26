@@ -6,6 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.16.0] — 2026-12-26
+
+### Added
+
+- **`spark-smi --trust HOST` accepts an agent's own certificate.** For an
+  agent whose certificate is self-signed, or from a CA you do not have. It
+  shows the names, dates and SHA-256 fingerprint, asks, and saves the
+  certificate for `--cluster`. If you already know the fingerprint, add
+  `--fingerprint` and it does not ask. It warns when a node shows a
+  different certificate from the one you trusted before. A certificate
+  counts only for the node you gave, never for another. (#32)
+- `--setup-agent --token-from HOST` offers the same when HOST's agent needs
+  it. (#32)
+
+### Changed
+
+- Page 3's advice for `tls cert` and `http 403` is now a command with the
+  node's name filled in. (#32)
+
+### Fixed
+
+- An empty `~/.config/spark-smi/ca.crt`, left by a copy that failed, no
+  longer stops `--cluster` or `--setup-agent --tls`. A damaged one still
+  stops them, and the message says what to do. (#32)
+
+**Config changes:** Nothing to do. Certificates you trust go in a new file,
+`~/.config/spark-smi/trusted.crt`, which `--cluster` reads as well as the CA
+you use now.
+
 ## [5.15.0] — 2026-12-26
 
 ### Added
@@ -928,6 +957,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.16.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.16.0
 [5.15.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.15.0
 [5.14.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.14.0
 [5.13.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.1

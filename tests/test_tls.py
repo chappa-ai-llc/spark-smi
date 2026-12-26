@@ -98,7 +98,7 @@ class FixHintTest(unittest.TestCase):
         self.assertIn("spark-smi --setup-agent", cluster.fix_hint("refused", e))
         self.assertIn("8817", cluster.fix_hint("timeout", e))
         self.assertIn("SPARK_SMI_TOKEN_FILE", cluster.fix_hint("http 403", e))
-        self.assertIn("SPARK_SMI_TLS_CA_FILE", cluster.fix_hint("tls cert", e))
+        self.assertIn("--trust node-1:9000", cluster.fix_hint("tls cert", {**e, "host": "node-1", "port": 9000}))
         self.assertIsNone(cluster.fix_hint(None, e))
         self.assertIsNone(cluster.fix_hint("refused", {"kind": "ssh"}))
         self.assertIsNone(cluster.fix_hint("something odd", e))

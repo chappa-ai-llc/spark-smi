@@ -32,7 +32,7 @@ import sys
 import tarfile
 import time
 
-from . import VERSION, agenttls, cluster, node
+from . import VERSION, agenttls, cluster, node, trust
 
 PYTHON = "/usr/bin/python3"
 LIB_PARENT = "/usr/local/lib"
@@ -414,12 +414,26 @@ def setup(token_from=None, yes=False, tls=False):
     if kept:
         print("The certificate was not renewed. To renew it: "
               "spark-smi --setup-agent --tls --token-from <the first node>")
+    if token_from is not None and not pem:
+        offer_trust(token_from.rpartition("@")[2], yes)
     me = node.hostname()
     opt = " --tls" if pem or kept else ""
     first = token_from or ("<the first node>" if kept else me)
     print(f"\nOn each other node:  spark-smi --setup-agent{opt} --token-from {first}")
     print(f"Then watch them all: spark-smi -l --page 3 --cluster {me},<other node>")
     return 0
+
+
+def offer_trust(host, yes):
+    """The node the token came from may serve TLS with a certificate this
+    viewer does not trust: say so and, at a terminal, offer to trust it."""
+    if not trust.needed(host):
+        return
+    print(f"\n--cluster does not trust the certificate of the agent on {host} yet.")
+    if yes or not sys.stdin.isatty():
+        print(f"To trust it: spark-smi --trust {host}")
+    elif trust.run(host):
+        print(f"To try again: spark-smi --trust {host}")
 
 
 def remove(yes=False):
