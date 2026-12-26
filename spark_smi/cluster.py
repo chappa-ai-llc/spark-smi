@@ -37,7 +37,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.13.1"
+    VERSION = "5.14.0"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -359,7 +359,13 @@ class TokenError(Exception):
     than run without the token the operator meant to require."""
 
 
-def read_token(environ=None):
+def default_token_file():
+    """Where a viewer's token lives when no variable names one; written by
+    --setup-agent."""
+    return os.path.join(os.path.expanduser("~"), ".config", "spark-smi", "token")
+
+
+def read_token(environ=None, default=None):
     """The cluster shared secret and where it came from, as (token, source).
 
     $SPARK_SMI_TOKEN_FILE names a file holding the token (a Docker secret
@@ -367,7 +373,11 @@ def read_token(environ=None):
     and newlines are stripped. $SPARK_SMI_TOKEN, the token itself, still
     works for older setups. Neither set -> (None, None). Both set, or a file
     that cannot be read or holds nothing -> TokenError: fail closed, never
-    fall back to an open server."""
+    fall back to an open server.
+
+    `default` is a file to use when neither is set and it exists. Only
+    --cluster passes one: an agent that served without a token must not
+    start asking for one because a file appeared."""
     env = os.environ if environ is None else environ
     path = env.get("SPARK_SMI_TOKEN_FILE") or ""
     inline = env.get("SPARK_SMI_TOKEN") or ""
@@ -385,6 +395,11 @@ def read_token(environ=None):
         return token, "file"
     if inline:
         return inline, "env"
+    if default and os.path.exists(default):
+        try:
+            return read_token({"SPARK_SMI_TOKEN_FILE": default})[0], "default"
+        except TokenError as e:
+            raise TokenError(str(e).replace("$SPARK_SMI_TOKEN_FILE: ", ""))
     return None, None
 
 
@@ -987,10 +1002,10 @@ def fix_hint(err, entry):
         return None
     port = entry.get("port") or DEFAULT_PORT
     hints = {
-        "refused": f"no agent on port {port}: on that node run sudo systemctl enable --now spark-smi",
+        "refused": f"no agent on port {port}: on that node run spark-smi --setup-agent",
         "timeout": f"no answer: check the node is up and port {port} is open",
         "dns": "name not found: use the node's full name or address",
-        "http 403": "token refused: set SPARK_SMI_TOKEN_FILE to the agent's token",
+        "http 403": "token refused: run spark-smi --setup-agent --token-from that node, or set SPARK_SMI_TOKEN_FILE",
         "tls cert": "certificate not trusted: set SPARK_SMI_TLS_CA_FILE to its CA",
         "tls name": "certificate is for another name: use the name on it",
         "not tls": "the agent speaks plain http: drop https:// from the entry",

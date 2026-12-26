@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.13.1"
+    VERSION = "5.14.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -105,6 +105,15 @@ Usage: spark-smi [options]
                    $SPARK_SMI_TLS_CERT_FILE and $SPARK_SMI_TLS_KEY_FILE
                    name a PEM certificate and key (a renewal is picked up
                    within a minute)
+  --setup-agent    set this node's agent up as a service that starts at boot
+                   (systemd): token, code and unit, from any install. Run it
+                   without sudo; it says what it will do, asks, and calls
+                   sudo itself. Run it again after an upgrade
+  --token-from HOST
+                   with --setup-agent: use HOST's token, read over ssh from
+                   its ~/.config/spark-smi/token
+  --remove-agent   stop that service and keep it off (the token stays)
+  -y, --yes        with either: do not ask
   --serve-verbose  log one line per request to stderr (--serve only)
   --share-tasks    with --serve or --json: add this node's GPU processes
                    (session, user, numbers; no command lines) to the
@@ -121,7 +130,8 @@ Usage: spark-smi [options]
                    "@file" -- one entry per line, # comments).
                    "https://host[:port]" polls over TLS, the certificate
                    checked against the system's CAs or the CA file named
-                   by $SPARK_SMI_TLS_CA_FILE. Bare
+                   by $SPARK_SMI_TLS_CA_FILE. The token comes from
+                   $SPARK_SMI_TOKEN_FILE, else ~/.config/spark-smi/token. Bare
                    --cluster (no value) tries ~/.config/spark-smi/cluster.
                    With 2+ members, page 4 (fabric validation) becomes
                    available too -- see README's "Fabric validation" section
@@ -256,6 +266,7 @@ def _parse_args(argv):
             "theme": None, "theme_list": False, "json": False, "metrics": False, "csv": None, "serve": None,
             "serve_verbose": False, "share_tasks": False, "share_args": False,
             "cluster": _UNSET, "node_name": None,
+            "agent": None, "token_from": None, "yes": False,
             "shot": None, "size": None, "warmup": 0.0, "background": None,
             "graphs": None, "history": None, "preset": None, "view": None, "version": False, "unknown": None}
     i = 0
@@ -303,6 +314,13 @@ def _parse_args(argv):
                 opts["serve"] = int(argv[i])
         elif a == "--serve-verbose":
             opts["serve_verbose"] = True
+        elif a in ("--setup-agent", "--remove-agent"):
+            opts["agent"] = a[2:-len("-agent")]
+        elif a == "--token-from":
+            opts["token_from"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 1
+        elif a in ("-y", "--yes"):
+            opts["yes"] = True
         elif a == "--share-tasks":
             opts["share_tasks"] = True
         elif a == "--share-args":
@@ -1575,11 +1593,11 @@ def main_loop(stdscr, state, rate, cluster_ctx=None):
 
 
 
-def _token_or_exit(flag):
+def _token_or_exit(flag, default=None):
     """cluster.read_token(), exiting with the reason when the operator asked
     for a token that cannot be used -- never serve or poll without it."""
     try:
-        return cluster.read_token()
+        return cluster.read_token(default=default)
     except cluster.TokenError as e:
         print(f"{flag}: {e}", file=sys.stderr)
         sys.exit(1)
@@ -1651,6 +1669,12 @@ def main():
     if opts["help"]:
         print(HELP_TEXT)
         return
+    if (opts["token_from"] is not None and opts["agent"] != "setup") or (opts["yes"] and not opts["agent"]):
+        print("--token-from and --yes: only mean something with --setup-agent", file=sys.stderr)
+        sys.exit(1)
+    if opts["agent"]:
+        from . import agentsetup
+        sys.exit(agentsetup.run(opts["agent"], opts["token_from"], opts["yes"]))
 
     # --theme flag wins over $SPARK_SMI_THEME wins over the "spark" default
     # set_theme() already applied at import. Resolved (and applied) here,
@@ -1811,7 +1835,7 @@ def main():
         if not entries:
             print("--cluster: no hosts to poll (empty list/file)", file=sys.stderr)
             sys.exit(1)
-        token, _source = _token_or_exit("--cluster")
+        token, _source = _token_or_exit("--cluster", cluster.default_token_file())
         tls_ctx = None
         if os.environ.get("SPARK_SMI_TLS_CA_FILE") or any(e.get("scheme") == "https" for e in entries):
             tls_ctx = _tls_or_exit("--cluster", cluster.client_tls_context)

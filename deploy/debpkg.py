@@ -10,7 +10,7 @@ python3-psutil. nvidia-ml-py (one pure-Python file, pynvml.py, BSD) ships
 inside, from the hash-pinned wheel in requirements.txt, so the package
 runs the same NVML binding version as a pip install.
 
-It also installs the agent's systemd unit (deploy/spark-smi.service, #27),
+It also installs the agent's systemd unit (spark_smi/spark-smi.service, #27),
 not enabled: an upgrade restarts a running agent onto the new code, and
 removing the package stops it.
 
@@ -29,7 +29,7 @@ from pathlib import Path
 PACKAGE = "spark-smi"
 LIBDIR = "usr/lib/spark-smi"
 UNIT = "usr/lib/systemd/system/spark-smi.service"
-UNIT_SOURCE = Path(__file__).with_name("spark-smi.service")
+UNIT_SOURCE = Path(__file__).resolve().parent.parent / "spark_smi" / "spark-smi.service"
 HOMEPAGE = "https://github.com/chappa-ai-llc/spark-smi"
 MAINTAINER = "chappa-ai-llc <james@chappa.ai>"
 # Floors from pyproject.toml (requires-python) and requirements.in (psutil).
@@ -56,6 +56,9 @@ if [ "$1" = "configure" ]; then
         if [ -n "$2" ]; then
             systemctl try-restart spark-smi.service >/dev/null 2>&1 || true
         fi
+    fi
+    if grep -qs "^# Written by spark-smi --setup-agent" /etc/systemd/system/spark-smi.service; then
+        echo "spark-smi: the agent still runs its own copy; run spark-smi --setup-agent once to use this package."
     fi
 fi
 """

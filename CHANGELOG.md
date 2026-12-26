@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.14.0] — 2026-12-26
+
+### Added
+
+- **One command sets up the agent on a node.** `spark-smi --setup-agent`
+  installs the token, the service and the code it runs, starts it, and
+  checks that it answers. It works from a pip, pipx or venv install as well
+  as the `.deb`. Run it without `sudo`: it says what it will do, asks, and
+  calls `sudo` itself. (#30)
+- **`--token-from HOST`** copies the shared token from a node that is
+  already set up, over ssh, so it need not be pasted. (#30)
+- **`spark-smi --remove-agent`** stops the service and keeps it off. (#30)
+
+### Changed
+
+- `--cluster` reads the token from `~/.config/spark-smi/token` when no
+  token variable is set. `--serve` still uses only the variables. (#30)
+- Page 3's advice for a node with no agent, or one that refuses the token,
+  now names the setup command. (#30)
+
+**Config changes:** Nothing to do. A running agent keeps running as it is.
+If you installed with pip and used `--setup-agent`, run it again after each
+upgrade to update the agent.
+
 ## [5.13.1] — 2026-12-24
 
 ### Fixed
@@ -882,6 +906,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.14.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.14.0
 [5.13.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.1
 [5.13.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.13.0
 [5.12.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.12.1
