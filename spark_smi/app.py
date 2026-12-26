@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.16.0"
+    VERSION = "5.17.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -125,10 +125,12 @@ Usage: spark-smi [options]
                    with --trust: do not ask; trust it only if this is its
                    SHA-256 fingerprint
   --serve-verbose  log one line per request to stderr (--serve only)
-  --share-tasks    with --serve or --json: add this node's GPU processes
-                   (session, user, numbers; no command lines) to the
-                   payload, so other nodes' page 5 lists them read-only.
-                   Off by default; --serve refuses it without a token
+  --share-tasks    with --setup-agent, --serve or --json: add this node's
+                   GPU processes (session, user, numbers; no command lines)
+                   to the payload, so other nodes' page 5 lists them
+                   read-only. Off by default; --serve refuses it without a
+                   token. --setup-agent keeps the choice on later runs
+  --no-share-tasks with --setup-agent: stop sharing them
   --share-args     with --share-tasks: include command lines too. They can
                    carry passwords or keys: share only on a trusted network
   --node-name NAME show NAME instead of this machine's hostname: in the
@@ -276,7 +278,7 @@ def run_csv(state, target, rate, count=None, sleep=time.sleep, now=None):
 def _parse_args(argv):
     opts = {"loop": False, "rate": DEFAULT_REFRESH_RATE, "help": False, "page": 1,
             "theme": None, "theme_list": False, "json": False, "metrics": False, "csv": None, "serve": None,
-            "serve_verbose": False, "share_tasks": False, "share_args": False,
+            "serve_verbose": False, "share_tasks": False, "share_args": False, "no_share_tasks": False,
             "cluster": _UNSET, "node_name": None,
             "agent": None, "token_from": None, "yes": False, "tls": False,
             "trust": None, "fingerprint": None,
@@ -341,6 +343,8 @@ def _parse_args(argv):
             opts["yes"] = True
         elif a == "--share-tasks":
             opts["share_tasks"] = True
+        elif a == "--no-share-tasks":
+            opts["no_share_tasks"] = True
         elif a == "--share-args":
             opts["share_args"] = True
         elif a == "--node-name":
@@ -1691,9 +1695,20 @@ def main():
             opts["yes"] and not opts["agent"]):
         print("--token-from, --tls and --yes: only mean something with --setup-agent", file=sys.stderr)
         sys.exit(1)
+    if opts["share_args"] and not opts["share_tasks"]:
+        print("--share-args: needs --share-tasks", file=sys.stderr)
+        sys.exit(1)
+    if opts["no_share_tasks"] and (opts["agent"] != "setup" or opts["share_tasks"]):
+        print("--no-share-tasks: only means something with --setup-agent, without --share-tasks", file=sys.stderr)
+        sys.exit(1)
+    if opts["agent"] == "remove" and opts["share_tasks"]:
+        print("--share-tasks: means nothing with --remove-agent", file=sys.stderr)
+        sys.exit(1)
     if opts["agent"]:
+        share = ("off" if opts["no_share_tasks"] else "args" if opts["share_args"]
+                 else "tasks" if opts["share_tasks"] else None)
         from . import agentsetup
-        sys.exit(agentsetup.run(opts["agent"], opts["token_from"], opts["yes"], opts["tls"]))
+        sys.exit(agentsetup.run(opts["agent"], opts["token_from"], opts["yes"], opts["tls"], share))
     if opts["fingerprint"] is not None and opts["trust"] is None:
         print("--fingerprint: only means something with --trust", file=sys.stderr)
         sys.exit(1)
@@ -1756,11 +1771,8 @@ def main():
         print("--warmup: give a number of seconds from 0 to 120", file=sys.stderr)
         sys.exit(1)
 
-    if opts["share_args"] and not opts["share_tasks"]:
-        print("--share-args: needs --share-tasks", file=sys.stderr)
-        sys.exit(1)
     if opts["share_tasks"] and not (opts["json"] or opts["serve"] is not None):
-        print("--share-tasks: only means something with --serve or --json", file=sys.stderr)
+        print("--share-tasks: only means something with --setup-agent, --serve or --json", file=sys.stderr)
         sys.exit(1)
 
     state = State(opts["rate"])

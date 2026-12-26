@@ -226,6 +226,60 @@ class Flow(FlowCase):
             self.assertIn((["rm", "-rf", unit.name, a.LIBDIR], None), self.calls)
         self.assertEqual(self.systemctl(), ["disable", "daemon-reload"])
 
+    def hand(self, name, text):
+        os.makedirs(self.dropins, exist_ok=True)
+        with open(os.path.join(self.dropins, name), "w") as f:
+            f.write(text)
+
+    def test_share_tasks_is_written_kept_changed_and_stopped(self):
+        go = lambda *more, **kw: self.go(["--setup-agent", "-y", *more], **kw)  # noqa: E731
+        code, out, _ = go("--share-tasks", kind="package")
+        text = self.step(a.WRITE_TASKS)[-1].decode()
+        self.assertEqual(code, 0)
+        self.assertIn("no command lines", out)
+        self.assertEqual(text.splitlines()[1:],
+                         ["[Service]", "ExecStart=", "ExecStart=/usr/bin/spark-smi --serve --share-tasks"])
+        self.hand(a.TASKS_DROPIN_NAME, text)
+        # a plain re-run keeps the choice, with the command of today's install
+        self.assertEqual(go(kind="copy")[0], 0)
+        self.assertIn(f"\nExecStart={a.LIBDIR}/spark-smi --serve --share-tasks\n",
+                      self.step(a.WRITE_TASKS)[-1].decode())
+        self.assertIn("can carry passwords", go("--share-tasks", "--share-args")[1])
+        self.hand(a.TASKS_DROPIN_NAME, self.step(a.WRITE_TASKS)[-1].decode())
+        go()
+        self.assertIn("--share-tasks --share-args\n", self.step(a.WRITE_TASKS)[-1].decode())
+        n = len(self.step(a.WRITE_TASKS))
+        code, out, _ = go("--no-share-tasks")
+        self.assertIn("no longer shared", out)
+        self.assertEqual((code, len(self.step(a.WRITE_TASKS))), (0, n))
+        self.assertIn((["rm", "-f", f"{self.dropins}/{a.TASKS_DROPIN_NAME}"], None), self.calls)
+
+    def test_nothing_is_shared_unless_asked(self):
+        self.assertEqual(self.go(["--setup-agent", "-y"])[0], 0)
+        self.assertEqual(self.step(a.WRITE_TASKS), [])
+
+    def test_a_command_set_by_hand_is_left_alone(self):
+        self.hand("port.conf", "[Service]\nExecStart=\nExecStart=/usr/bin/spark-smi --serve 9100\n")
+        with mock.patch.object(a, "_hand_exec", lambda: "/etc/x/port.conf"):
+            code, _, err = self.go(["--setup-agent", "-y", "--share-tasks"])
+        self.assertEqual((code, self.calls), (1, []))
+        self.assertIn("/etc/x/port.conf", err)
+        with mock.patch.object(a, "DROPIN_DIR", self.dropins):
+            self.assertTrue(a._hand_exec().endswith("port.conf"))
+            self.hand("port.conf", "[Service]\nEnvironment=X=1\n")
+            self.assertIsNone(a._hand_exec())
+
+    def test_remove_takes_the_sharing_too(self):
+        self.hand(a.TASKS_DROPIN_NAME, "x")
+        self.assertEqual(self.go(["--remove-agent", "-y"], kind="package")[0], 0)
+        self.assertIn((["rm", "-rf", f"{self.dropins}/{a.TASKS_DROPIN_NAME}"], None), self.calls)
+
+    def test_sharing_options_that_make_no_sense(self):
+        for argv in (["--share-tasks"], ["--no-share-tasks"], ["--setup-agent", "--share-args"],
+                     ["--setup-agent", "--share-tasks", "--no-share-tasks"], ["--remove-agent", "--share-tasks"]):
+            self.assertEqual(self.go(argv)[0], 1, argv)
+        self.assertEqual(self.calls, [])
+
     def test_options_that_need_setup(self):
         for argv in (["--token-from", "node-1"], ["--yes"], ["--tls"], ["--remove-agent", "--tls"], ["--remove-agent", "--token-from", "node-1"]):
             code, _, err = self.go(argv)
@@ -252,6 +306,8 @@ class ShellSteps(unittest.TestCase):
                 self.assertEqual(os.listdir(d + a.LIB_PARENT), ["spark-smi"])
             self.sh(a.WRITE_TOKEN, d, b"tok\n")
             self.sh(a.WRITE_UNIT, d, b"[Unit]\n")
+            self.sh(a.WRITE_TASKS, d, b"[Service]\n")
+            self.assertEqual(os.listdir(d + a.DROPIN_DIR), [a.TASKS_DROPIN_NAME])
             self.assertEqual(os.stat(d + a.AGENT_TOKEN).st_mode & 0o777, 0o600)
             self.assertEqual(os.stat(d + "/etc/spark-smi").st_mode & 0o777, 0o700)
             self.assertEqual(os.stat(d + a.UNIT_ETC).st_mode & 0o777, 0o644)

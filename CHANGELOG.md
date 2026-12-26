@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.17.0] — 2026-12-26
+
+### Added
+
+- **One command shares a node's GPU tasks.** `spark-smi --setup-agent
+  --share-tasks` lets the other nodes' page 5 list this node's GPU
+  processes, read-only and only for nodes that hold the token. Add
+  `--share-args` for command lines too; they can carry passwords. Later runs
+  keep the choice, and `--no-share-tasks` stops it. (#33)
+
+### Changed
+
+- When a node does not share its GPU tasks, page 5 shows the command to run
+  there. (#33)
+
+**Config changes:** Nothing to do. Sharing stays off until you ask for it.
+
 ## [5.16.0] — 2026-12-26
 
 ### Added
@@ -957,6 +974,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.17.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.0
 [5.16.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.16.0
 [5.15.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.15.0
 [5.14.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.14.0

@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.16.0-blue)
+![Version](https://img.shields.io/badge/version-5.17.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.16.0/spark-smi_5.16.0_all.deb
-sudo apt install ./spark-smi_5.16.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.0/spark-smi_5.17.0_all.deb
+sudo apt install ./spark-smi_5.17.0_all.deb
 spark-smi -l
 ```
 
@@ -677,10 +677,12 @@ spark-smi [options]
                    name a PEM certificate and key (a renewal is picked up
                    within a minute)
   --serve-verbose  log one line per request to stderr (--serve only)
-  --share-tasks    with --serve or --json: add this node's GPU processes
-                   (session, user, numbers; no command lines) to the
-                   payload, so other nodes' page 5 lists them read-only.
-                   Off by default; --serve refuses it without a token
+  --share-tasks    with --setup-agent, --serve or --json: add this node's
+                   GPU processes (session, user, numbers; no command lines)
+                   to the payload, so other nodes' page 5 lists them
+                   read-only. Off by default; --serve refuses it without a
+                   token. --setup-agent keeps the choice on later runs
+  --no-share-tasks with --setup-agent: stop sharing them
   --share-args     with --share-tasks: include command lines too. They can
                    carry passwords or keys: share only on a trusted network
   --node-name NAME show NAME instead of this machine's hostname: in the
@@ -970,6 +972,8 @@ spark-smi -l --page 3 --cluster node-1,node-2      # then watch them all
 - **It stops rather than guess:** it leaves a unit you wrote by hand alone,
   and says so if something else already listens on port 8817. It reports
   success only once the agent answers.
+- **To show this node's GPU processes on other nodes' page 5,** add
+  `--share-tasks` (see "Other nodes' GPU tasks").
 - **To undo it:** `spark-smi --remove-agent`. The token and the CA stay.
 
 **By hand.** The `.deb` installs the unit, `spark-smi.service`, not enabled.
@@ -1037,7 +1041,15 @@ If `--setup-agent` ran from a pip install, the command there is
 ### Other nodes' GPU tasks
 
 An agent never sends its process list unless you ask. To let other nodes'
-page 5 list this node's GPU processes, start its agent with `--share-tasks`:
+page 5 list this node's GPU processes, run this on it:
+
+```bash
+spark-smi --setup-agent --share-tasks
+```
+
+It keeps the agent's token and TLS, and later runs of `--setup-agent` keep
+the choice. `spark-smi --setup-agent --no-share-tasks` stops it. For an agent
+you start yourself:
 
 ```bash
 SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token spark-smi --serve --share-tasks
@@ -1433,8 +1445,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.16.0/spark-smi_5.16.0_all.deb
-sudo apt install ./spark-smi_5.16.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.0/spark-smi_5.17.0_all.deb
+sudo apt install ./spark-smi_5.17.0_all.deb
 spark-smi -l
 ```
 

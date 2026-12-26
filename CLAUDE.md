@@ -189,7 +189,9 @@ spark_smi/
                   cluster.default_token_file(), --cluster only; its CA
                   default is cluster.default_ca_file(). --tls (#31) writes
                   AGENT_PEM and our own drop-in (TLS_DROPIN_NAME); a
-                  hand-made TLS drop-in (_hand_tls) is refused.
+                  hand-made TLS drop-in (_hand_tls) is refused. --share-tasks
+                  (#33) is a second drop-in (TASKS_DROPIN_NAME) that sets
+                  ExecStart; every run rewrites it for the current kind.
   agenttls.py     --setup-agent --tls's certificates: the CA in the user's
                   ~/.config/spark-smi, names() for the SAN, request()
                   (key made here, CSR signed by SIGN, fixed shell text run
