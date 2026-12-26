@@ -95,7 +95,7 @@ def stop_server(httpd):
 class FixHintTest(unittest.TestCase):
     def test_hints(self):
         e = {"kind": "http", "port": 8817}
-        self.assertIn("systemctl enable --now spark-smi", cluster.fix_hint("refused", e))
+        self.assertIn("spark-smi --setup-agent", cluster.fix_hint("refused", e))
         self.assertIn("8817", cluster.fix_hint("timeout", e))
         self.assertIn("SPARK_SMI_TOKEN_FILE", cluster.fix_hint("http 403", e))
         self.assertIn("SPARK_SMI_TLS_CA_FILE", cluster.fix_hint("tls cert", e))

@@ -150,12 +150,12 @@ class LayoutTest(unittest.TestCase):
         p = clusterpage._build_column(0, 0, clusterpage.COL_MIN_W, info, v, 300, False, [])
         self.assertEqual(len(p.rows), clusterpage.column_rows(info, v))
         text = " ".join(seg[1] for segs, _ in p.rows for seg in segs)
-        self.assertIn("systemctl enable --now spark-smi", " ".join(text.split()))
+        self.assertIn("spark-smi --setup-agent", " ".join(text.split()))
         self._assert_fills(_build(views, 240, 67), 67)
         built = pages.build_page3({"name": "lab", "views": views, "rate": 1.0, "ui": cluster.ClusterUI()},
                                   "standard", 100, 0, 40)
         rows = [" ".join(str(seg[-2]) for seg in segs) for b in built for segs, _ in b.rows]
-        self.assertTrue(any("systemctl enable --now spark-smi" in r for r in rows))
+        self.assertTrue(any("spark-smi --setup-agent" in r for r in rows))
 
     def test_short_history_falls_back_to_the_sample(self):
         views = _views(2, polls=1)

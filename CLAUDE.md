@@ -35,7 +35,7 @@ the ethtool netlink codec, themes, graphs, SVG shots, page 3's topology map,
 page 5's session grouping and confirm gate, --serve TLS and https:// polls, page 5's remote tasks (wire cut, merge, read-only gates), --serve's connection caps, page 5's tracker/sort/filter/
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
-the layout presets, page 3 views and settings file, the `?` help overlay,
+the agent setup command, the layout presets, page 3 views and settings file, the `?` help overlay,
 the Grafana dashboard and the changelog-matches-VERSION check) and the Debian package build:
 `python3 -m unittest discover -s deploy` and
 `python3 -m unittest discover -s tests` (the second needs psutil installed). Packaging is setuptools via
@@ -45,8 +45,9 @@ Note for anything user-facing: the DGX Spark's own Ubuntu 24.04 marks system
 Python externally managed (PEP 668), so a bare `pip install spark-smi` is
 REFUSED there. The release's Debian package (`sudo apt install
 ./spark-smi_X.Y.Z_all.deb`, from `deploy/debpkg.py`) is the first documented
-path, then pipx or a venv. The package also installs `deploy/spark-smi.service`
-(the agent's systemd unit, not enabled; #27): edit that file, never a copy,
+path, then pipx or a venv. The package also installs `spark_smi/spark-smi.service`
+(the agent's systemd unit, not enabled; #27; package data, so --setup-agent
+has it from a pip install too): edit that file, never a copy,
 and keep `deploy/test_debpkg.py`'s systemd-analyze score check passing.
 
 ## Releasing
@@ -176,6 +177,16 @@ spark_smi/
                   payload's "tasks" key, {"shared": False} unless
                   --share-tasks (state.share_tasks), then tasks.wire_tree().
                   Has NO code path that writes anything.
+  agentsetup.py   --setup-agent / --remove-agent (#30): the only code that
+                  calls sudo. Runs as the user; root_run() does each root
+                  step, the shell ones fixed text with data on stdin (the
+                  token is never an argument or printed). unit_kind():
+                  "package" uses the .deb's unit; "copy" (pip) puts a
+                  root-owned copy of the code, psutil and pynvml in
+                  /usr/local/lib/spark-smi and a MARKER-headed unit in
+                  /etc/systemd/system; "hand" (no MARKER) is refused.
+                  The viewer's token default is
+                  cluster.default_token_file(), --cluster only.
   metrics.py      Prometheus text of a wire payload (render()): --metrics
                   and --serve's GET /metrics (cluster._SampleCache.metrics);
                   flat() names the same series as --csv's columns.

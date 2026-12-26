@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.13.1-blue)
+![Version](https://img.shields.io/badge/version-5.14.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.1/spark-smi_5.13.1_all.deb
-sudo apt install ./spark-smi_5.13.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.14.0/spark-smi_5.14.0_all.deb
+sudo apt install ./spark-smi_5.14.0_all.deb
 spark-smi -l
 ```
 
@@ -744,7 +744,7 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   collected.
 - A node that cannot be reached says why, with a line on what to do:
   `refused` (no agent on its port: on that node run
-  `sudo systemctl enable --now spark-smi`, see "Run the agent as a service"),
+  `spark-smi --setup-agent`, see "Run the agent as a service"),
   `timeout` (check the node is up and its port is open), `dns` (use the full
   name or the address), `http 403` (give the viewer the agent's token),
   `tls cert`, `tls name` and `not tls` (see "TLS"), or `closed` (the agent
@@ -820,8 +820,10 @@ chmod 600 ~/.config/spark-smi/token
 SPARK_SMI_TOKEN_FILE=~/.config/spark-smi/token spark-smi --serve
 ```
 
-Copy the same file to each node, and set the same variable where you run
-`--cluster`. In a container, use a Docker secret
+Copy the same file to each node. `--cluster` reads
+`~/.config/spark-smi/token` by itself when neither variable is set; `--serve`
+does not, so name the file there. `spark-smi --setup-agent` does all of this
+for you (see "Run the agent as a service"). In a container, use a Docker secret
 (`SPARK_SMI_TOKEN_FILE=/run/secrets/spark_smi_token`). Under systemd, use
 `LoadCredential=` (`SPARK_SMI_TOKEN_FILE=%d/token`).
 
@@ -909,9 +911,33 @@ openssl x509 -req -in "$n.csr" -CA ca.crt -CAkey ca.key -days 397 -extfile "$n.e
 
 ### Run the agent as a service
 
-The `.deb` installs a systemd unit for the agent, `spark-smi.service`. It
-is not enabled. To keep `--serve` running on a node, put the token in
-`/etc/spark-smi/token`, then enable the service:
+One command sets the agent up as a systemd service that starts at boot,
+whether spark-smi came from pip, pipx, a venv or the `.deb`:
+
+```bash
+spark-smi --setup-agent                        # on the first node
+spark-smi --setup-agent --token-from node-1    # on each other node
+spark-smi -l --page 3 --cluster node-1,node-2  # then watch them all
+```
+
+- **Run it without `sudo`.** It lists what it will do, asks once, and calls
+  `sudo` itself. `--yes` skips the question.
+- **The token** is the one the agent already has, else the one you use for
+  `--cluster`, else one you paste or a new one. `--token-from` copies it
+  over ssh from the other node's `~/.config/spark-smi/token`. It is never
+  printed. A copy goes to your own `~/.config/spark-smi/token`, where
+  `--cluster` finds it.
+- **From pip, pipx or a venv** the service runs its own root-owned copy of
+  spark-smi in `/usr/local/lib/spark-smi`, because it cannot read your home
+  folder. After an upgrade, run `spark-smi --setup-agent` again to update it.
+- **From the `.deb`** it turns on the packaged service.
+- **It stops rather than guess:** it leaves a unit you wrote by hand alone,
+  and says so if something else already listens on port 8817. It reports
+  success only once the agent answers.
+- **To undo it:** `spark-smi --remove-agent`. The token stays.
+
+**By hand.** The `.deb` installs the unit, `spark-smi.service`, not enabled.
+Put the token in `/etc/spark-smi/token`, then enable it:
 
 ```bash
 sudo install -d -m 700 /etc/spark-smi
@@ -968,6 +994,9 @@ To change the command line, clear `ExecStart` first in the drop-in:
 ExecStart=
 ExecStart=/usr/bin/spark-smi --serve 9100 --share-tasks
 ```
+
+If `--setup-agent` ran from a pip install, the command there is
+`/usr/local/lib/spark-smi/spark-smi` instead of `/usr/bin/spark-smi`.
 
 ### Other nodes' GPU tasks
 
@@ -1048,14 +1077,12 @@ memory, fan, PCIe, throttle reasons), network per port, disks, every
 thermal sensor and the spbm power rails. Pick nodes and GPUs at the top. A
 panel whose sensor a node lacks stays empty.
 
-1. **Keep the agent running on each Spark.** Put the token in
-   `/etc/spark-smi/token` and start the service the `.deb` installs (see
-   "Run the agent as a service" above):
+1. **Keep the agent running on each Spark** (see "Run the agent as a
+   service" above):
 
    ```bash
-   sudo install -d -m 700 /etc/spark-smi
-   sudo install -m 600 ~/.config/spark-smi/token /etc/spark-smi/token
-   sudo systemctl enable --now spark-smi
+   spark-smi --setup-agent                        # on the first Spark
+   spark-smi --setup-agent --token-from node-1    # on each other one
    ```
 
    Open TCP port 8817 to your Prometheus or Alloy host only.
@@ -1370,8 +1397,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.13.1/spark-smi_5.13.1_all.deb
-sudo apt install ./spark-smi_5.13.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.14.0/spark-smi_5.14.0_all.deb
+sudo apt install ./spark-smi_5.14.0_all.deb
 spark-smi -l
 ```
 
@@ -1381,8 +1408,8 @@ same pinned version as `requirements.txt`). The SHA-256 of each `.deb` is in its
 release notes. `apt` may print a note that the download ran "unsandboxed as
 root": that only means the file sits in your home folder, and it is harmless.
 
-It also installs the agent's systemd unit, not enabled; see "Run the agent
-as a service".
+It also installs the agent's systemd unit, not enabled; `spark-smi
+--setup-agent` turns it on (see "Run the agent as a service").
 
 To upgrade, install the newer `.deb` the same way. To remove it:
 `sudo apt remove spark-smi`.
