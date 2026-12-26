@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.14.0"
+    VERSION = "5.15.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -112,6 +112,10 @@ Usage: spark-smi [options]
   --token-from HOST
                    with --setup-agent: use HOST's token, read over ssh from
                    its ~/.config/spark-smi/token
+  --tls            with --setup-agent: serve HTTPS. The first node makes a
+                   private CA in ~/.config/spark-smi; with --token-from,
+                   HOST signs this node's certificate over the same ssh
+                   (needs openssl). Run it again to renew
   --remove-agent   stop that service and keep it off (the token stays)
   -y, --yes        with either: do not ask
   --serve-verbose  log one line per request to stderr (--serve only)
@@ -129,7 +133,8 @@ Usage: spark-smi [options]
                    separated "host"/"host:port"/"ssh:host" entries, or
                    "@file" -- one entry per line, # comments).
                    "https://host[:port]" polls over TLS, the certificate
-                   checked against the system's CAs or the CA file named
+                   checked against the system's CAs and
+                   ~/.config/spark-smi/ca.crt, or only the CA file named
                    by $SPARK_SMI_TLS_CA_FILE. The token comes from
                    $SPARK_SMI_TOKEN_FILE, else ~/.config/spark-smi/token. Bare
                    --cluster (no value) tries ~/.config/spark-smi/cluster.
@@ -266,7 +271,7 @@ def _parse_args(argv):
             "theme": None, "theme_list": False, "json": False, "metrics": False, "csv": None, "serve": None,
             "serve_verbose": False, "share_tasks": False, "share_args": False,
             "cluster": _UNSET, "node_name": None,
-            "agent": None, "token_from": None, "yes": False,
+            "agent": None, "token_from": None, "yes": False, "tls": False,
             "shot": None, "size": None, "warmup": 0.0, "background": None,
             "graphs": None, "history": None, "preset": None, "view": None, "version": False, "unknown": None}
     i = 0
@@ -319,6 +324,8 @@ def _parse_args(argv):
         elif a == "--token-from":
             opts["token_from"] = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
+        elif a == "--tls":
+            opts["tls"] = True
         elif a in ("-y", "--yes"):
             opts["yes"] = True
         elif a == "--share-tasks":
@@ -1669,12 +1676,13 @@ def main():
     if opts["help"]:
         print(HELP_TEXT)
         return
-    if (opts["token_from"] is not None and opts["agent"] != "setup") or (opts["yes"] and not opts["agent"]):
-        print("--token-from and --yes: only mean something with --setup-agent", file=sys.stderr)
+    if ((opts["token_from"] is not None or opts["tls"]) and opts["agent"] != "setup") or (
+            opts["yes"] and not opts["agent"]):
+        print("--token-from, --tls and --yes: only mean something with --setup-agent", file=sys.stderr)
         sys.exit(1)
     if opts["agent"]:
         from . import agentsetup
-        sys.exit(agentsetup.run(opts["agent"], opts["token_from"], opts["yes"]))
+        sys.exit(agentsetup.run(opts["agent"], opts["token_from"], opts["yes"], opts["tls"]))
 
     # --theme flag wins over $SPARK_SMI_THEME wins over the "spark" default
     # set_theme() already applied at import. Resolved (and applied) here,
@@ -1837,8 +1845,10 @@ def main():
             sys.exit(1)
         token, _source = _token_or_exit("--cluster", cluster.default_token_file())
         tls_ctx = None
-        if os.environ.get("SPARK_SMI_TLS_CA_FILE") or any(e.get("scheme") == "https" for e in entries):
-            tls_ctx = _tls_or_exit("--cluster", cluster.client_tls_context)
+        ca = cluster.default_ca_file()
+        if (os.environ.get("SPARK_SMI_TLS_CA_FILE") or os.path.exists(ca)
+                or any(e.get("scheme") == "https" for e in entries)):
+            tls_ctx = _tls_or_exit("--cluster", lambda: cluster.client_tls_context(default=ca))
         aggregator = cluster.ClusterAggregator(entries, state, rate=opts["rate"], token=token,
                                                tls_context=tls_ctx)
         cluster_ctx = {"name": cname, "aggregator": aggregator, "ui": cluster.ClusterUI()}
