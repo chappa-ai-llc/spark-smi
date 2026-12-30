@@ -6,27 +6,33 @@ repository, following GitHub's redirect to the newest release. That needs two
 more files beside the .deb: `Packages` (what it is, with its SHA-256) and
 `InRelease` (the SHA-256 of `Packages`, signed). No site, no second copy.
 
-The private key comes from the file named by APT_SIGNING_KEY_FILE. Its public
-half is PUBLIC_KEY in this repository, and every signature is checked against
-that file, so a wrong key stops the release before anything is published.
-While PUBLIC_KEY does not exist the repository is off and releases go out
-without it. gpg does the signing, in a throwaway home folder.
+The private key never comes here. The release service signs: it listens on
+the Unix socket named by $APT_SIGNER while the script runs. PUBLIC_KEY and
+CREATED below are the public half, and every signature is checked against
+them, so another key stops the release before anything is published. The
+public key file users install, KEY_NAME, is made from the same two values,
+the same bytes in every release. While PUBLIC_KEY is empty the repository is
+off and releases go out without it.
 """
+import base64
 import email.utils
 import hashlib
 import os
-import shutil
-import subprocess
-import tempfile
+import socket
 from pathlib import Path
 
 try:
-    from . import debpkg
+    from . import debpkg, openpgp
 except ImportError:
     import debpkg
+    import openpgp
 
-PUBLIC_KEY = Path(__file__).resolve().parent / "apt" / "spark-smi.asc"
-KEY_ENV = "APT_SIGNING_KEY_FILE"
+PUBLIC_KEY = ""                 # 32 bytes, base64. Changing it breaks every user's apt
+CREATED = 1798588800            # 2026-12-30 00:00 UTC; part of the key's fingerprint
+USER_ID = "spark-smi apt repository"
+KEY_NAME = "spark-smi.asc"
+SIGNER_ENV = "APT_SIGNER"
+SIGNER_TIMEOUT = 60
 ARCHITECTURES = "all amd64 arm64"
 
 
@@ -34,8 +40,8 @@ class AptError(Exception):
     pass
 
 
-def enabled(public_key=None):
-    return (public_key or PUBLIC_KEY).is_file()
+def enabled():
+    return bool(PUBLIC_KEY)
 
 
 def packages(deb):
@@ -58,56 +64,54 @@ def release_file(index, version, now=None):
             f"SHA256:\n {hashlib.sha256(data).hexdigest()} {len(data)} Packages\n")
 
 
-def _gpg(home, *args, data=None):
+def _ask(path, request):
+    """One request to the signer; the bytes it answers with. The answer is
+    one line: "OK <base64>" or "ERR <why>"."""
     try:
-        res = subprocess.run(["gpg", "--homedir", str(home), "--batch", "--no-tty", "--quiet", *args],
-                             input=data, capture_output=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise AptError(f"gpg: {e}")
-    if res.returncode:
-        raise AptError("gpg: " + (res.stderr.decode("utf-8", "replace").strip()[-300:] or "failed"))
-    return res.stdout
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(SIGNER_TIMEOUT)
+            c.connect(path)
+            c.sendall(request)
+            line = b""
+            while not line.endswith(b"\n") and len(line) < 4096:
+                more = c.recv(4096)
+                if not more:
+                    break
+                line += more
+    except OSError as e:
+        raise AptError(f"cannot reach the signer: {e}")
+    word, _, rest = line.decode("utf-8", "replace").strip().partition(" ")
+    if word != "OK":
+        raise AptError(f"the signer refused: {rest[:200] or 'no answer'}")
+    try:
+        return base64.b64decode(rest, validate=True)
+    except ValueError:
+        raise AptError("the signer's answer is not base64")
 
 
-def sign(text, key_file, public_key=None):
-    """`text` clear-signed, checked against the public key in the repository."""
-    public_key = public_key or PUBLIC_KEY
-    with tempfile.TemporaryDirectory(prefix="ssmi-gpg-") as tmp:
-        signer, checker = Path(tmp) / "s", Path(tmp) / "c"
-        for d in (signer, checker):
-            d.mkdir(mode=0o700)
-        try:
-            _gpg(signer, "--import", str(key_file))
-            signed = _gpg(signer, "--digest-algo", "SHA512", "--pinentry-mode", "loopback",
-                          "--passphrase", "", "--clearsign", data=text.encode("utf-8"))
-            _gpg(checker, "--import", str(public_key))
-            try:
-                back = _gpg(checker, "--decrypt", data=signed)
-            except AptError as e:
-                raise AptError(f"the signing key does not match {public_key.name}: {e}")
-            if back.decode("utf-8").strip() != text.strip():
-                raise AptError("the signed text is not what was signed")
-        finally:
-            if shutil.which("gpgconf"):
-                for d in (signer, checker):
-                    subprocess.run(["gpgconf", "--homedir", str(d), "--kill", "all"], capture_output=True)
-    return signed
+def signer():
+    """A function that signs, for openpgp; an AptError when the repository is
+    on and there is no signer, or it holds another key."""
+    path = os.environ.get(SIGNER_ENV)
+    if not path:
+        raise AptError(f"{SIGNER_ENV} is not set, and releases are signed")
+    if _ask(path, b"PUBLIC-KEY\n") != base64.b64decode(PUBLIC_KEY):
+        raise AptError("the signer holds another key than PUBLIC_KEY")
+    return lambda data: _ask(path, b"SIGN %d\n" % len(data) + data)
 
 
-def build(deb, version, out_dir, key_file, public_key=None):
-    """Writes Packages and InRelease into out_dir; returns their paths."""
+def build(deb, version, out_dir, sign):
+    """Writes Packages, InRelease and the public key file into out_dir;
+    returns their paths. `sign` is signer()'s result."""
     index = packages(deb)
-    out = Path(out_dir)
-    pkg, rel = out / "Packages", out / "InRelease"
-    pkg.write_bytes(index.encode("utf-8"))
-    rel.write_bytes(sign(release_file(index, version), key_file, public_key))
-    return [pkg, rel]
-
-
-def key_file():
-    """The private key's path, or an AptError when the repository is on
-    without one."""
-    path = os.environ.get(KEY_ENV)
-    if not path or not os.path.isfile(path) or not os.path.getsize(path):
-        raise AptError(f"{KEY_ENV} names no key file, and {PUBLIC_KEY.name} says releases are signed")
-    return path
+    try:
+        key = openpgp.Key(base64.b64decode(PUBLIC_KEY), CREATED)
+        texts = {"Packages": index, "InRelease": key.clearsign(release_file(index, version), sign),
+                 KEY_NAME: key.public_file(USER_ID, sign)}
+    except (openpgp.PgpError, ValueError) as e:
+        raise AptError(str(e))
+    out = []
+    for name, text in texts.items():
+        out.append(Path(out_dir) / name)
+        out[-1].write_bytes(text.encode("utf-8"))
+    return out

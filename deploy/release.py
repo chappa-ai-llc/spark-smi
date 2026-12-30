@@ -546,14 +546,14 @@ def release(version, dry_run, deb_out=None):
         check_metadata(files, version)
         deb = build_package(py, tmp, files[0], version)
         deb_sha = hashlib.sha256(deb.read_bytes()).hexdigest()
-        # The apt repository's two files (#41), signed and checked before
-        # anything is published. A dry run has no key, so it checks the index.
+        # The apt repository's three files (#41), signed and checked before
+        # anything is published. A dry run has no signer, so it checks the index.
         apt_files = []
         try:
             if dry_run:
                 aptrepo.release_file(aptrepo.packages(deb), version)
             elif aptrepo.enabled():
-                apt_files = aptrepo.build(deb, version, tmp, aptrepo.key_file())
+                apt_files = aptrepo.build(deb, version, tmp, aptrepo.signer())
         except aptrepo.AptError as e:
             raise ReleaseError(f"apt repository: {e}")
         if dry_run:

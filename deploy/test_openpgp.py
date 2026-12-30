@@ -54,12 +54,9 @@ class Files(unittest.TestCase):
         self.key = o.Key(self.pub, 1767000000)
         self.asc = self.key.public_file(USER, self.signer)
 
-    def test_public_file_reads_back(self):
-        k = o.Key.read(self.asc)
-        self.assertEqual((k.public, k.created, k.fingerprint), (self.pub, 1767000000, self.key.fingerprint))
-        for bad in ("", "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nAAAA\n=x"):
-            with self.assertRaises(o.PgpError):
-                o.Key.read(bad)
+    def test_public_file_never_changes(self):
+        self.assertEqual(self.asc, self.key.public_file(USER, self.signer))
+        self.assertNotEqual(self.key.fingerprint, o.Key(self.pub, 1767000001).fingerprint)
 
     def test_another_key_is_refused(self):
         with self.assertRaises(o.PgpError):

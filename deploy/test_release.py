@@ -522,7 +522,7 @@ class ReleaseOrder(unittest.TestCase):
                 mock.patch.object(release, "verify_asset"), \
                 mock.patch.object(release, "make_latest", side_effect=lambda *a: calls.append("latest")), \
                 mock.patch.object(release.aptrepo, "enabled", return_value=apt), \
-                mock.patch.object(release.aptrepo, "key_file", side_effect=fake_key), \
+                mock.patch.object(release.aptrepo, "signer", side_effect=fake_key), \
                 mock.patch.object(release.aptrepo, "build", side_effect=fake_apt), \
                 mock.patch("shutil.which", return_value=None), \
                 mock.patch("shutil.copytree", side_effect=fake_copy):

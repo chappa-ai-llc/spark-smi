@@ -6,7 +6,6 @@ text. The private key is never here: `signer` is a function that takes a
 Every signature is checked against the public key before it is returned."""
 import base64
 import hashlib
-import re
 import struct
 import time
 
@@ -125,20 +124,6 @@ class Key:
         self.hashed = b"\x99" + struct.pack(">H", len(self.body)) + self.body
         self.fingerprint = hashlib.sha1(self.hashed).digest()
 
-    @classmethod
-    def read(cls, text):
-        """The key in a public key file that public_file() wrote."""
-        m = re.search(r"-----BEGIN PGP PUBLIC KEY BLOCK-----\n(?:[^\n]+\n)*\n(.+?)\n=", text, re.S)
-        try:
-            raw = base64.b64decode(m.group(1))
-            body = raw[2:2 + raw[1]]
-            key = cls(body[-32:], struct.unpack(">I", body[1:5])[0])
-        except (AttributeError, ValueError, IndexError, struct.error):
-            raise PgpError("not a public key file of ours")
-        if raw[0] != 0xC0 | 6 or key.body != body:
-            raise PgpError("not a public key file of ours")
-        return key
-
     def _digest(self, kind, data, when, extra):
         hashed = _sub(2, struct.pack(">I", when)) + _sub(33, b"\x04" + self.fingerprint) + extra
         head = bytes([4, kind, EDDSA, SHA256]) + struct.pack(">H", len(hashed)) + hashed
@@ -158,11 +143,6 @@ class Key:
         # may certify and sign; hashes SHA-512, SHA-256
         return (self.hashed + b"\xb4" + struct.pack(">I", len(uid)) + uid,
                 self.created, _sub(27, b"\x03") + _sub(21, bytes([10, 8])))
-
-    def self_digest(self, user):
-        """What the signer must sign for public_file()."""
-        data, when, extra = self._self(user)
-        return self._digest(CERT, data, when, extra)[1]
 
     def public_file(self, user, signer):
         data, when, extra = self._self(user)
