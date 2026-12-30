@@ -360,7 +360,8 @@ rendering path changed, only what the probe returned.
 
 The DGX Spark's own two fans are read from the kernel instead: its
 `acpi_fan` driver reports their speed in rpm, without root. Page 1 shows them
-in the CPU title, page 2 in THERMALS and on the GB10's panel. Fans on other
+in the CPU title when it has room (not at 80 columns), page 2 in THERMALS and
+on the GB10's panel. Fans on other
 machines' board sensor chips show the same way, once they have turned. A
 kernel or firmware that does not report them shows no fan.
 
