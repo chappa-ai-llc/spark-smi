@@ -19,7 +19,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.2"
+    VERSION = "5.17.3"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -721,7 +721,10 @@ def _build_memory_panel(y, x0, width, mem_state, gpu_caps, tier, show_legend):
         total_str, pct = "N/A", 0
     subtitle = f"{total_str}" + (" · unified CPU+GPU address space" if unified else "")
 
-    p = panels.Panel(y, x0, width, title=[("MEMORY", 9), (f" {subtitle}", 3)], kind="mid")
+    # What programs can still get, cache included: the legend's "free" is
+    # only the part nothing uses at all.
+    avail = [(f"{term.fmt_mem(max(0, vm.total - vm.used))} available", 3)] if vm is not None and tier != "compact" else None
+    p = panels.Panel(y, x0, width, title=[("MEMORY", 9), (f" {subtitle}", 3)], title_right=avail, kind="mid")
 
     if vm is None:
         p.add_row([(2, "memory data unavailable", 6)])
@@ -729,7 +732,10 @@ def _build_memory_panel(y, x0, width, mem_state, gpu_caps, tier, show_legend):
 
     used_other = max(0, vm.used - gpu_alloc)
     cache = getattr(vm, "cached", 0) or getattr(vm, "buffers", 0) or 0
-    free = max(0, vm.total - vm.used)
+    # vm.used leaves the reclaimable cache out, so total - used holds both the
+    # cache and the free memory: split it, or the cache counts twice (#35).
+    cache = min(cache, max(0, vm.total - vm.used))
+    free = max(0, vm.total - vm.used - cache)
     # gpu_alloc is the NVML per-process sum (MemoryCollector._nvml_gpu_alloc_sum)
     # -- NEVER derived from psutil arithmetic. It's typically 0 on GB10 (no
     # compute contexts tracked that way for the integrated GPU), in which
@@ -1046,11 +1052,8 @@ def _peak_avg(values, mode):
     """"peak 96.1 · avg 41.8 Gb/s" over `values`, both in the peak's unit."""
     vals = [float(v or 0) for v in values] or [0.0]
     peak, avg = max(vals), sum(vals) / len(vals)
-    if mode == "byte":
-        return f"peak {peak / 1e9:.2f} · avg {avg / 1e9:.2f} GB/s"
-    if peak >= 1e8:
-        return f"peak {peak / 1e9:.1f} · avg {avg / 1e9:.1f} Gb/s"
-    return f"peak {peak / 1e6:.0f} · avg {avg / 1e6:.0f} Mb/s"
+    div, unit, dp = term.rate_unit(peak, mode)
+    return f"peak {peak / div:.{dp}f} · avg {avg / div:.{dp}f} {unit}"
 
 
 def can_mirror(item, up_key, down_key):

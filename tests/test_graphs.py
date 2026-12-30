@@ -156,9 +156,34 @@ class MirrorLayoutTest(unittest.TestCase):
     def test_no_history_keeps_one_row(self):
         self.assertEqual(self.net_rows(self.state(hist=False), 60), (1, 1))
 
+    def test_only_no_traffic_reads_as_zero(self):
+        """#36: a disk writing 1.2 MB/s read "0.00 GB/s"."""
+        for mode, cases in (("bit", {0: "0 Mb/s", 270e3: "270 kb/s", 3.42e6: "3.4 Mb/s", 12e6: "12 Mb/s",
+                                     1.1e8: "0.11 Gb/s", 3.2e9: "3.2 Gb/s", 142.6e9: "142.6 Gb/s"}),
+                            ("byte", {0: "0 MB/s", 640e3: "640 kB/s", 1158199: "1.2 MB/s", 52e6: "52 MB/s",
+                                      5e8: "0.50 GB/s", 1.18e9: "1.18 GB/s", 14.2e9: "14.20 GB/s"})):
+            for v, text in cases.items():
+                self.assertEqual(term.fmt_rate(v, mode), text)
+                self.assertLessEqual(len(text), 10)
+
+    def test_memory_shares_add_up_to_the_total(self):
+        """#35: "free" held the page cache, which is also a share of its own."""
+        from types import SimpleNamespace as NS
+        gib = 1024 ** 3
+        for used, cached, free in ((52, 57, 12), (20, 0, 101), (100, 60, 0)):
+            vm = NS(total=121 * gib, used=used * gib, percent=43, cached=cached * gib, buffers=0)
+            specs = []
+            with mock.patch.object(term, "seg_bar", side_effect=lambda sp, w: specs.append(sp) or [("x" * w, 1)]):
+                p = pages._build_memory_panel(0, 0, 130, {"vm": vm, "swap": None, "gpu_alloc": 35 * gib if used > 35 else 0}, [],
+                                              "standard", True)
+            self.assertAlmostEqual(sum(s[0] for s in specs[0]), 1.0)
+            self.assertAlmostEqual(specs[0][-1][0], free / 121)
+            self.assertEqual(p.title_right[0][0], f"{121 - used}.0 GiB available")
+
     def test_peak_avg_in_the_peaks_unit(self):
         self.assertEqual(pages._peak_avg([1e9, 3e9], "bit"), "peak 3.0 · avg 2.0 Gb/s")
-        self.assertEqual(pages._peak_avg([1e6, 3e6], "bit"), "peak 3 · avg 2 Mb/s")
+        self.assertEqual(pages._peak_avg([1e6, 3e6], "bit"), "peak 3.0 · avg 2.0 Mb/s")
+        self.assertEqual(pages._peak_avg([4e5, 2e5], "bit"), "peak 400 · avg 300 kb/s")
         self.assertEqual(pages._peak_avg([5e8, 0], "byte"), "peak 0.50 · avg 0.25 GB/s")
 
 
