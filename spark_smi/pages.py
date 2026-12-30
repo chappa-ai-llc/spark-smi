@@ -20,7 +20,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.19.1"
+    VERSION = "5.19.2"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -660,9 +660,16 @@ def fan_text_short(fans):
     return f"fan{'s' if len(rpm) > 1 else ''} {max(rpm):.0f} rpm" if rpm else ""
 
 
+def cpu_summary(clusters):
+    """The CPU panel title's detail: "X925 ×10 + A725 ×10". The generic
+    "CPU Cores" label drops its "CPU", which the title already says."""
+    return " + ".join(f"{re.sub(r'^CPU ', '', c.get('label') or 'Cores')} ×{len(c.get('cores') or [])}"
+                      for c in clusters)
+
+
 def _build_cpu_panel(y, x0, width, cpu_state, tier, show_sparkline, fans=None):
     clusters = cpu_state.get("clusters") or []
-    summary = " + ".join(f"{c['label']} ×{len(c['cores'])}" for c in clusters) or "CPU"
+    summary = cpu_summary(clusters)
     temp = term.fmt_temp(cpu_state.get("temp"))
     loadavg = cpu_state.get("loadavg")
     # No temp sensor and no loadavg (Windows) -> no title_right at all,
@@ -962,7 +969,11 @@ def _build_network_compact_rows(p, inner, nics):
             lb, rb = term.bar_brackets()
             pct = max(n.get("rx_pct", 0) or 0, n.get("tx_pct", 0) or 0)
             bar, slot = term.make_bar(pct, 10)
-            f.try_add_multi([(lb, 10), (bar, slot), (rb, 10), (f" {int(pct):>2}%", 3)])
+            if n.get("rx_pct") is None:   # no link speed to measure against (#46)
+                f.try_add_multi([(f"▼{term.fmt_rate(n.get('rx_bps', 0), 'bit')} ", 2),
+                                 (f"▲{term.fmt_rate(n.get('tx_bps', 0), 'bit')}", 2)])
+            else:
+                f.try_add_multi([(lb, 10), (bar, slot), (rb, 10), (f" {int(pct):>2}%", 3)])
         else:
             f.add("down ", 4)
             f.try_add(f"— {n.get('down_reason', 'no carrier')}", 6)
@@ -990,8 +1001,15 @@ def _build_network_compact_rows(p, inner, nics):
     return p
 
 
+def link_pct(n, key):
+    """"  12%" of the link for a NIC's rate, or "" when the link reports no
+    speed to measure it against (#46)."""
+    v = n.get(key)
+    return "" if v is None else f"  {int(v)}%"
+
+
 def _build_network_panel(y, x0, width, nics, collapse, tier, has_rdma=True,
-                         rdma_counting=True, port_counting=False, mirror=False):
+                         rdma_counting=True, port_counting=False, mirror=False, virtual=False):
     inner = width - 2
     # Port MAC counters see RDMA and kernel traffic alike (issue #11). Else
     # only advertise the HCA-counter path when there's actually an RDMA
@@ -1004,6 +1022,8 @@ def _build_network_panel(y, x0, width, nics, collapse, tier, has_rdma=True,
         caption = " physical ports · RDMA read from HCA counters"
     elif has_rdma:
         caption = " physical ports · HCA counters read 0, kernel traffic only"
+    elif virtual:
+        caption = " virtual interfaces"
     else:
         caption = " physical ports"
     p = panels.Panel(y, x0, width,
@@ -1049,9 +1069,9 @@ def _build_network_panel(y, x0, width, nics, collapse, tier, has_rdma=True,
             segs = list(f.segs)
             segs[0] = (1, segs[0][1], segs[0][2])
             chart_col = 1 + name_w + hw_w + link_w
-            labels = ((f"▼ {term.fmt_rate(n.get('rx_bps', 0), 'bit')}  {int(n.get('rx_pct', 0) or 0)}%", 2),
-                      (f"▲ {term.fmt_rate(n.get('tx_bps', 0), 'bit')}  {int(n.get('tx_pct', 0) or 0)}%", 2))
-            floor = (n.get("speed_mbit") or 0) * 1e6 * 0.01  # 1% of the link
+            labels = ((f"▼ {term.fmt_rate(n.get('rx_bps', 0), 'bit')}{link_pct(n, 'rx_pct')}", 2),
+                      (f"▲ {term.fmt_rate(n.get('tx_bps', 0), 'bit')}{link_pct(n, 'tx_pct')}", 2))
+            floor = (n.get("speed_mbit") or 0) * 1e6 * 0.01 or 1e6  # 1% of the link
             if _add_mirror_rows(p, inner, chart_col, [segs, [], [], []], n["rx_history"], n["tx_history"],
                                 labels, "bit", (floor, floor)):
                 continue
@@ -1061,6 +1081,13 @@ def _build_network_panel(y, x0, width, nics, collapse, tier, has_rdma=True,
         # column no mock row actually uses (a "reserve the right-group
         # twice" flavor of the STORAGE bar bug fixed below).
         lb, rb = term.bar_brackets()
+        if n.get("rx_pct") is None:
+            f.try_add_multi([(f"▼ {term.fmt_rate(n.get('rx_bps', 0), 'bit'):<{rate_w}}", 2),
+                             (f"▲ {term.fmt_rate(n.get('tx_bps', 0), 'bit'):<{rate_w}}", 2)])
+            segs = list(f.segs)
+            segs[0] = (1, segs[0][1], segs[0][2])
+            p.add_row(segs)
+            continue
         f.add(f"{term.fmt_rate(n.get('rx_bps', 0), 'bit'):<{rate_w}}", 2)
         rx_bar, rx_slot = term.make_bar(n.get("rx_pct", 0) or 0, 10)
         f.try_add_multi([(lb, 10), (rx_bar, rx_slot), (rb, 10), (f" {int(n.get('rx_pct', 0) or 0):>2}% ", 3)])
@@ -1321,7 +1348,8 @@ def build_page1(state, tier, width, x0=0, height=None, sort_nics=False, theme_to
     rdma_counting = bool(net_caps.get("rdma_counting", True))
     port_counting = bool(net_caps.get("port_counting", False))
     net_panel = _build_network_panel(y, x0, width, nics, collapse_nics, tier, has_rdma,
-                                     rdma_counting, port_counting, mirror=mirror_nics)
+                                     rdma_counting, port_counting, mirror=mirror_nics,
+                                     virtual=bool(((state.get("caps") or {}).get("net") or {}).get("virtual")))
     out.append(net_panel)
     if disks:
         y += net_panel.total_height  # no +1: STORAGE continues this same frame
@@ -1686,7 +1714,7 @@ def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda
 # --- NIC advanced panel -------------------------------------------------
 
 def _nic_panel_title(nics, nics_pf, nic_fw):
-    hw_label = nics[0].get("hw_label") if nics else "NIC"
+    hw_label = (nics[0].get("hw_label") if nics else "") or ""
     n_ports = len(nics)
     total_pf = len(nics_pf) or sum(n.get("pf_count", 1) for n in nics)
     if n_ports and total_pf and total_pf % n_ports == 0:
@@ -1700,7 +1728,7 @@ def _nic_panel_title(nics, nics_pf, nic_fw):
     fw = next(iter(nic_fw.values()), None) if nic_fw else None
     if fw and fw != "?":
         extra += f" · fw {fw}"
-    return extra
+    return re.sub(r"^ · ", "", extra)   # no hardware name to lead with
 
 
 _NIC_COLS = [("PORT", 5), ("RDMA DEV", 16), ("NETDEV", 16), ("STATE", 7), ("SPEED", 7),
@@ -1770,6 +1798,8 @@ def _pcie_status_cell(row, gpu_by_addr):
     consulted for rows whose class is "gpu", since only a GPU sample carries
     the util/pcie_stuck context needed to tell "idle downtrain" (normal)
     apart from a real problem."""
+    if row.get("gen_cur") is None and row.get("width_cur") is None:
+        return "not reported", 6
     if not row.get("degraded"):
         return "ok", 1
     gpu = gpu_by_addr.get(row.get("addr")) if row.get("class_label") == "gpu" else None

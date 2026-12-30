@@ -271,7 +271,7 @@ def _build_cpu(y, x0, w, state, long, cpu_h, mem_h, heat_rows, span, measure):
     cpu = state.get("cpu") or {}
     clusters = cpu.get("clusters") or []
     out = []
-    summary = " + ".join(f"{c.get('label', 'CPU')} ×{len(c.get('cores') or [])}" for c in clusters)
+    summary = pages.cpu_summary(clusters)
     right = []
     temp = cpu.get("temp")
     if isinstance(temp, (int, float)):
@@ -477,6 +477,8 @@ def _build_net(y, x0, w, state, long, net_half, disk_half, span, measure):
         caption = "physical ports · port MAC counters, RDMA + kernel"
     elif net_caps.get("rdma"):
         caption = "physical ports · port counters, RDMA + kernel"
+    elif net_caps.get("virtual"):
+        caption = "virtual interfaces"
     else:
         caption = "physical ports · kernel traffic"
     p = panels.Panel(y, x0, w, title=[("NETWORK", 9), (f" {caption}", 3)],
@@ -495,9 +497,9 @@ def _build_net(y, x0, w, state, long, net_half, disk_half, span, measure):
         rx, tx = h.get("rx") or [], h.get("tx") or []
         info = [head,
                 _row(1, [("▼ ", 1), (f"{term.fmt_rate(n.get('rx_bps', 0), 'bit'):>12}", 8),
-                         (f"  {int(n.get('rx_pct', 0) or 0)}%", 3)]),
+                         (pages.link_pct(n, "rx_pct"), 3)]),
                 _row(1, [("▲ ", 5), (f"{term.fmt_rate(n.get('tx_bps', 0), 'bit'):>12}", 8),
-                         (f"  {int(n.get('tx_pct', 0) or 0)}%", 3)])]
+                         (pages.link_pct(n, "tx_pct"), 3)])]
         if net_half >= 2 and rx and tx:
             win_r, win_t = _window(rx, span), _window(tx, span)
             info.append(_row(1, [("peak ", 6), (f"▼ {term.fmt_rate(max(win_r), 'bit')}  ▲ {term.fmt_rate(max(win_t), 'bit')}", 3)]))

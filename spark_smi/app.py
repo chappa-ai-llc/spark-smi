@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.19.1"
+    VERSION = "5.19.2"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -1961,13 +1961,13 @@ def main():
             time.sleep(1.0)
         if cluster_ctx and state.page in (3, 4, 5):
             # Snapshot mode has no background thread ticking -- one blocking
-            # poll round (2s cap, spec), after any warmup so no member reads
+            # poll round (a node that is off costs CONNECT_TIMEOUT), after any warmup so no member reads
             # as stale, gets every member's freshest sample before the
             # single render. Page 4 in snapshot mode still only ever
             # DISPLAYS results (fab_ui/fab_engine are never constructed
             # below) -- this poll is just for the header/MATRIX node list;
             # page 5 lists the sharing nodes' processes from it.
-            cluster_ctx["aggregator"].poll_once_sync(budget=2.0)
+            cluster_ctx["aggregator"].poll_once_sync()
         if opts["shot"] is not None:
             cols = size[0] if size else shutil.get_terminal_size((140, 50)).columns
             size = (max(40, min(cols, 400)), (size[1] if size and size[1] else SHOT_ROWS))
