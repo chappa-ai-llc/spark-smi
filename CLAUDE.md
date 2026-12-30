@@ -506,7 +506,7 @@ info is cached after first fetch to avoid shelling out every tick.
 - **Fans** (`ThermalCollector.sample_fans`, #40): every hwmon `fanN_input`.
   The Spark's two are the `acpi_fan` devices (ACPI PNP0C0B, no root), never in
   NVML, so a GPU's `fan` cap stays about the card's own fan. `pages.fan_text()`
-  is the one wording. An input that has only read 0 is hidden unless it is
+  is the one wording (page 3 falls back to `fan_text_short()`, #44). An input that has only read 0 is hidden unless it is
   `acpi_fan`'s.
 - Content width is capped (`pages.content_width`, 160 at the `wide` tier) and
   centered in wider terminals.

@@ -315,6 +315,11 @@ def _build_column(y, x, w, info, v, span, selected, alerts, extra=0):
             right.append((term.fmt_temp(m["max_temp"]), 5 if m["max_temp"] >= 80 else 3))
         if info.get("pwr") is not None:
             right += [(" · " if right else "", 10), (_fmt_w(info["pwr"]), 3)]
+        used = sum(len(t) for t, _ in title + right)
+        for fan in (pages.fan_text(m.get("fans")), pages.fan_text_short(m.get("fans"))):
+            if fan and used + len(fan) + 14 <= w:      # the name and alert keep their room
+                right += [(" · " if right else "", 10), (fan, 3)]
+                break
     p = panels.Panel(y, x, w, title=title, title_right=right, kind="top")
     if not info["up"]:
         view = info["view"]

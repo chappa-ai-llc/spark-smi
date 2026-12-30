@@ -1,4 +1,5 @@
 """The machine's own fans (#40): the hwmon reader and its wording."""
+import json
 import os
 import sys
 import tempfile
@@ -7,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from spark_smi import collectors, pages  # noqa: E402
+from spark_smi import cluster, collectors, pages, panels, term  # noqa: E402
+from tests import test_clusterpage  # noqa: E402
 
 
 class Reader(unittest.TestCase):
@@ -78,6 +80,48 @@ class Wording(unittest.TestCase):
         self.assertIn("1884", text(120))
         self.assertNotIn("1884", text(50))
         self.assertIn("load", text(50))
+
+
+class Page3(unittest.TestCase):
+    """The fan speeds beside each node's temperature."""
+
+    def views(self, fans=(1884, 1943)):
+        vs = test_clusterpage._views(3)
+        vs[1]["sample"]["fans"] = [{"label": f"fan {i + 1}", "rpm": r} for i, r in enumerate(fans)]
+        for v in vs:        # as a viewer gets it: over the wire
+            v["sample"] = cluster.from_wire(json.loads(json.dumps(cluster.to_wire(v["sample"]))))
+        return vs
+
+    def cpu_rows(self, w, views):
+        ps = pages.build_page3({"name": "lab", "views": views, "rate": 1.0, "ui": cluster.ClusterUI()},
+                               pages.tier_for_width(w), w, height=40)
+        vc = term.VirtualCurses(size=(w, 40))
+        panels.render(vc, ps, {i: i for i in range(16)})
+        rows = ["".join(c[0] if isinstance(c, tuple) else c for c in r) for r in vc.grid]
+        return [r for r in rows if "GHz" in r]
+
+    def test_wording_follows_the_width(self):
+        for w, want in ((160, "fans 1884 · 1943 rpm"), (120, "fans 1884 · 1943 rpm"), (106, "fans 1943 rpm"), (80, None)):
+            row = self.cpu_rows(w, self.views())[1]
+            if want:
+                self.assertIn(want, row)
+            else:
+                self.assertNotIn("rpm", row)
+
+    def test_graphs_stay_in_one_column(self):
+        _, a, b = self.cpu_rows(160, self.views())
+        self.assertEqual(len(a), len(b))
+        self.assertNotIn("rpm", b)
+        self.assertEqual(a.index("peak"), b.index("peak"))
+
+    def test_no_fans_changes_nothing(self):
+        m = [{"percpu": [1] * 10}]
+        self.assertEqual(pages._cluster_layout(160, m, 8)["fan_w"], 0)
+
+    def test_big_screen_title(self):
+        ps = test_clusterpage._build(self.views(), 240, 60)
+        titles = [str(p.title_right) for p in ps if any("node-" in t for t, *_ in p.title or [])]
+        self.assertEqual(["1884 · 1943" in t for t in titles], [False, True, False])
 
 
 if __name__ == "__main__":
