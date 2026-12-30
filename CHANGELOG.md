@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.18.0] — 2026-12-30
+
+### Added
+
+- **The DGX Spark's fan speeds.** Both fans show in rpm: in the CPU title on
+  page 1, and in THERMALS and the GB10's panel on page 2. NVIDIA's tools do
+  not report them; the kernel does, and no root is needed. Fans on other
+  machines show too, where the kernel reports them. (#40)
+- The fan speeds are also in the JSON and CSV output, the Prometheus metrics
+  (`fan_speed_rpm`) and the Grafana dashboard. (#40)
+
+**Config changes:** Nothing to do. To graph the fans, import the new Grafana
+dashboard file and update the agent on each node.
+
 ## [5.17.5] — 2026-12-30
 
 ### Fixed
@@ -1038,6 +1052,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.18.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.0
 [5.17.5]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.5
 [5.17.4]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.4
 [5.17.3]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.3

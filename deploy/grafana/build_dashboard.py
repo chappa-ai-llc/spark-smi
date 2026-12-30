@@ -264,6 +264,9 @@ def sections():
             (timeseries("Sensor temperatures",
                         targets((node(sel("sensor_temperature_celsius")), "{{node}} {{source}} {{sensor}}")),
                         "celsius", desc="Every thermal zone and hwmon temperature spark-smi finds."), 24, 10),
+            (timeseries("Fan speed", targets((node(sel("fan_speed_rpm")), "{{node}} {{fan}}")),
+                        "rotrpm", lo=0, desc="The machine's own fans, as the kernel reports them; a graphics "
+                        "card's fan is under GPUs."), 24, 7),
         ]),
         ("Board power (spbm)", [
             (timeseries("Power rails", targets(

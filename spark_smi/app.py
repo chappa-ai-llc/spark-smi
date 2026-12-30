@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.5"
+    VERSION = "5.18.0"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -574,6 +574,10 @@ class State:
         except Exception:
             power_rails = []
         try:
+            fans = self.thermal.sample_fans()
+        except Exception:
+            fans = []
+        try:
             smart = self.smart.sample(disks)
         except Exception:
             smart = None
@@ -705,7 +709,7 @@ class State:
         return {
             "long": long,
             "cpu": cpu, "mem": mem, "gpus": gpus, "nics": nics, "disks": disks,
-            "thermal": thermal, "power_rails": power_rails, "smart": smart, "nic_pf": nic_pf,
+            "thermal": thermal, "fans": fans, "power_rails": power_rails, "smart": smart, "nic_pf": nic_pf,
             "nic_asic_temp": nic_asic_temp, "nic_fw": nic_fw, "pcie_links": pcie_links,
             "driver": driver, "cuda": cuda, "rate": self.rate,
             "caps": {"gpu": self.gpu.caps, "net": self.net.caps, "has_nvml": collectors.HAS_NVML,
@@ -714,7 +718,7 @@ class State:
 
 
 _EMPTY_SAMPLE = {"cpu": {}, "mem": {}, "gpus": [], "nics": [], "disks": [], "thermal": [],
-                  "power_rails": [], "smart": None, "nic_pf": [], "pcie_links": [], "driver": "Unknown",
+                  "fans": [], "power_rails": [], "smart": None, "nic_pf": [], "pcie_links": [], "driver": "Unknown",
                   "cuda": "Unknown", "rate": DEFAULT_REFRESH_RATE, "caps": {}}
 
 

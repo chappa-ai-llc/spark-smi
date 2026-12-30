@@ -276,6 +276,9 @@ def _build_cpu(y, x0, w, state, long, cpu_h, mem_h, heat_rows, span, measure):
     temp = cpu.get("temp")
     if isinstance(temp, (int, float)):
         right.append((term.fmt_temp(temp), 2))
+    fan = pages.fan_text(state.get("fans"))
+    if fan and len(summary) + len(fan) + 45 <= w:
+        right.append(((" · " if right else "") + fan, 2))
     la = cpu.get("loadavg")
     if la:
         right.append(((" · " if right else "") + "load " + " ".join(f"{v:.2f}" for v in la[:3]), 2))

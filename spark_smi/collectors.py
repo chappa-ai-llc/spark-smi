@@ -2095,6 +2095,7 @@ class ThermalCollector:
 
     def __init__(self):
         self.caps = {"spbm": self._probe_spbm()}
+        self._fans_seen = set()     # fan inputs that have turned (sample_fans)
 
     def _probe_spbm(self):
         try:
@@ -2250,6 +2251,47 @@ class ThermalCollector:
         hwmon_labels = {e["label"] for e in hwmon_entries + spbm_entries}
         zones = [z for z in zones if z["label"] not in hwmon_labels]
         return spbm_entries + zones + hwmon_entries
+
+    def sample_fans(self, root="/sys/class/hwmon"):
+        """[{"label", "rpm", "hwname"}, ...]: every hwmon fan (#40). The DGX
+        Spark's two are here, from the kernel's acpi_fan driver (no root
+        needed), not in NVML. acpi_fan devices have no labels and hwmon
+        numbers change between boots, so they are ordered by their ACPI
+        device and named "fan 1", "fan 2". Board sensor chips list headers
+        with no fan on them, always at 0: such an input shows only once it
+        has turned."""
+        found = []
+        try:
+            names = os.listdir(root)
+        except Exception:
+            return []
+        for n in names:
+            hpath = f"{root}/{n}"
+            hwname = _read_text(f"{hpath}/name")
+            if not hwname:
+                continue
+            try:
+                files = os.listdir(hpath)
+                device = os.path.realpath(f"{hpath}/device")
+            except Exception:
+                continue
+            for fn in files:
+                m = re.fullmatch(r"fan(\d+)_input", fn)
+                rpm = _read_int(f"{hpath}/{fn}") if m else None
+                if rpm is None or rpm < 0:
+                    continue
+                key = (device, int(m.group(1)))
+                if rpm:
+                    self._fans_seen.add(key)
+                elif hwname != "acpi_fan" and key not in self._fans_seen:
+                    continue
+                found.append((hwname != "acpi_fan", key, hwname, _read_text(f"{hpath}/fan{m.group(1)}_label"), rpm))
+        found.sort(key=lambda t: t[:2])
+        out = []
+        for other, key, hwname, label, rpm in found:
+            name = label or (f"{hwname} fan {key[1]}" if other else f"fan {len(out) + 1}")
+            out.append({"label": name, "rpm": rpm, "hwname": hwname})
+        return out
 
     def sample_power(self):
         """[{"label", "watts", "cap_w", "cap_max_w", "cap_path"}, ...] from

@@ -20,7 +20,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.5"
+    VERSION = "5.18.0"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -641,7 +641,20 @@ def build_help_overlay(term_w, term_h, page=1, scroll=0):
 # CPU + MEMORY (one compound frame: CPU is 'top', MEMORY continues as 'mid')
 # =========================================================================
 
-def _build_cpu_panel(y, x0, width, cpu_state, tier, show_sparkline):
+def fan_text(fans):
+    """The machine's own fans (#40) in a few words: "fans 1884 · 1943 rpm",
+    or their range from three fans up; "" without any."""
+    rpm = [f["rpm"] for f in fans or [] if isinstance(f.get("rpm"), (int, float))]
+    if not rpm:
+        return ""
+    if len(rpm) == 1:
+        return f"fan {rpm[0]:.0f} rpm"
+    if len(rpm) == 2:
+        return f"fans {rpm[0]:.0f} · {rpm[1]:.0f} rpm"
+    return f"{len(rpm)} fans {min(rpm):.0f}-{max(rpm):.0f} rpm"
+
+
+def _build_cpu_panel(y, x0, width, cpu_state, tier, show_sparkline, fans=None):
     clusters = cpu_state.get("clusters") or []
     summary = " + ".join(f"{c['label']} ×{len(c['cores'])}" for c in clusters) or "CPU"
     temp = term.fmt_temp(cpu_state.get("temp"))
@@ -651,7 +664,10 @@ def _build_cpu_panel(y, x0, width, cpu_state, tier, show_sparkline):
     load_txt = (f"load {loadavg[0]:.2f} {loadavg[1]:.2f} {loadavg[2]:.2f}"
                 if loadavg else "")
     temp_txt = temp if temp and temp != "N/A" else ""
-    right = [(" · ".join(t for t in (temp_txt, load_txt) if t), 2)] if (temp_txt or load_txt) else []
+    bits = [t for t in (temp_txt, fan_text(fans), load_txt) if t]
+    if len(" · ".join(bits)) + len(summary) + 12 > width:     # the title keeps its room
+        bits = [t for t in (temp_txt, load_txt) if t]
+    right = [(" · ".join(bits), 2)] if bits else []
 
     p = panels.Panel(y, x0, width, title=[("CPU", 9), (f" {summary}", 3)],
                       title_right=right, kind="top")
@@ -1281,7 +1297,7 @@ def build_page1(state, tier, width, x0=0, height=None, sort_nics=False, theme_to
     out.append(_build_header(x0, width, tier, cluster_tabs=cluster_tabs, remote=remote, has_perf=has_perf))
     y = 1
 
-    cpu_panel = _build_cpu_panel(y, x0, width, cpu, tier, show_sparkline)
+    cpu_panel = _build_cpu_panel(y, x0, width, cpu, tier, show_sparkline, fans=state.get("fans"))
     out.append(cpu_panel)
     y += cpu_panel.total_height
 
@@ -1537,8 +1553,10 @@ def _row_state(inner, gpu, show_driver_cuda, driver, cuda):
     return f, right
 
 
-def _row_memory_unified(inner, gpu, caps, alloc, swap_text):
-    right = [] if caps.get("fan") else [("fan: no sensor — hidden", 6)]
+def _row_memory_unified(inner, gpu, caps, alloc, swap_text, fans=None):
+    # The SoC has no fan of its own: the machine's fans cool it (#40).
+    fan = fan_text(fans)
+    right = [(fan, 2)] if fan else [] if caps.get("fan") else [("fan: no sensor — hidden", 6)]
     f = _Flow(inner - 1 - _right_reserve(right))
     f.add(f"{'MEMORY':<11}", 3)
     f.add("unified with system", 8)
@@ -1573,7 +1591,7 @@ def _row_procs(inner, gpu):
 
 
 def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda, driver, cuda,
-                             gpu_idx=None, knob_ui=None, compact=False):
+                             gpu_idx=None, knob_ui=None, compact=False, fans=None):
     """`gpu_idx`/`knob_ui` (Phase 4, both None outside live mode / read-only
     page 2) select this GPU's slice of the interactive knob registry and
     whether it's the tab-selected GPU -- see knobs.py's KnobUI and
@@ -1626,7 +1644,7 @@ def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda
         swap_text = ""
         if swap is not None and getattr(swap, "total", 0) > 0:
             swap_text = f"swap {term.fmt_mem(swap.used)} / {term.fmt_mem(swap.total)}"
-        f_mem, mem_right = _row_memory_unified(inner, gpu, caps, alloc, swap_text)
+        f_mem, mem_right = _row_memory_unified(inner, gpu, caps, alloc, swap_text, fans)
         p.add_row(_finish_row(f_mem), right=mem_right)
     else:
         if caps.get("pcie"):
@@ -1834,7 +1852,7 @@ def thermal_default_per_row(inner, paired):
 
 
 def _build_thermals_panel(y, x0, width, entries, kind="top", paired=False, show_bars=True, has_spbm=False,
-                          per_row=None, max_rows=None):
+                          per_row=None, max_rows=None, fans=None):
     """`paired` is True in the wide-tier THERMALS/NVME-SMART side-by-side
     layout. `per_row` packs that many entries per row (default:
     thermal_default_per_row); a cell narrower than THERMAL_CELL_BARS drops
@@ -1843,7 +1861,10 @@ def _build_thermals_panel(y, x0, width, entries, kind="top", paired=False, show_
     (#17, build_page2 picks these from the height it has)."""
     inner = width - 2
     title = [("THERMALS", 9), (" zones + hwmon · spbm" if has_spbm else " zones + hwmon", 3)]
-    p = panels.Panel(y, x0, width, title=title, kind=kind)
+    fan = fan_text(fans)
+    if fan and len(fan) + sum(len(t) for t, _ in title) + 8 > width:
+        title = title[:1]
+    p = panels.Panel(y, x0, width, title=title, title_right=[(fan, 2)] if fan else None, kind=kind)
     if not entries:
         p.add_row([(1, "no thermal sensors detected", 6)])
         return p
@@ -2181,7 +2202,8 @@ def build_page2(state, tier, width, x0=0, height=None, knob_ui=None, theme_toast
                 caps = gpu_caps[idx] if idx < len(gpu_caps) else {}
                 panel = _build_gpu_detail_panel(y, x0, width, gpu, caps, mem,
                                                  idx == len(gpus) - 1, driver, cuda,
-                                                 gpu_idx=idx, knob_ui=knob_ui, compact=compact)
+                                                 gpu_idx=idx, knob_ui=knob_ui, compact=compact,
+                                                 fans=state.get("fans"))
                 body.append(panel)
                 y += panel.total_height + 1
             except Exception:
@@ -2244,6 +2266,7 @@ def build_page2(state, tier, width, x0=0, height=None, knob_ui=None, theme_toast
             if not show_thermals:
                 raise LookupError("left out on a short terminal (#20)")
             th_panel = _build_thermals_panel(y, x0, th_w, th_cfg["entries"], paired=paired, has_spbm=has_spbm,
+                                             fans=state.get("fans"),
                                              show_bars=th_cfg["bars"], per_row=th_cfg["per_row"],
                                              max_rows=th_cfg["max_rows"])
             body.append(th_panel)

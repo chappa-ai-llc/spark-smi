@@ -228,7 +228,7 @@ def _gpu_specs(gpu, caps, long, span, h):
 def _gpu_column(y, x, w, gpu, caps, state, long, v, span, idx, n_gpus, knob_ui):
     p = pages._build_gpu_detail_panel(y, x, w, gpu, caps, state.get("mem") or {}, idx == n_gpus - 1,
                                       state.get("driver", "Unknown"), state.get("cuda", "Unknown"),
-                                      gpu_idx=idx, knob_ui=knob_ui)
+                                      gpu_idx=idx, knob_ui=knob_ui, fans=state.get("fans"))
     specs = _gpu_specs(gpu, caps, long, span, v["gpu"])
     if specs and grid_across(w - 2):
         p.add_row([])
@@ -318,10 +318,15 @@ def heat_cols(n, width, rows_avail):
     return 0
 
 
-def _build_thermals(y, x, w, series, k, span, rows):
+def _build_thermals(y, x, w, series, k, span, rows, fans=None):
     inner = w - 2
+    fan = pages.fan_text(fans)
+    if fan and w >= 90:
+        fan += "   "
+    else:
+        fan = ""
     p = panels.Panel(y, x, w, title=[("THERMALS", 9), (" every sensor over time", 3)],
-                     title_right=[("cool ", 6), ("▆", 11), ("▆", 13), ("▆", 15), (" hot", 6)], kind="top")
+                     title_right=([(fan, 2)] if fan else []) + [("cool ", 6), ("▆", 11), ("▆", 13), ("▆", 15), (" hot", 6)], kind="top")
     cw = (inner - 1 - GAP * (k - 1)) // k
     per = math.ceil(len(series) / k) if k else 0
     cells = cw - HEAT_LABEL_W - 6 - 1
@@ -537,7 +542,7 @@ def build_page2_large(state, width, height, x0=0, layout="large", history=None, 
             last.add_row([])
             end += 1
     if therm:
-        out.append(_build_thermals(y, x0, therm_w, therm, k_th, span, bottom_h))
+        out.append(_build_thermals(y, x0, therm_w, therm, k_th, span, bottom_h, fans=state.get("fans")))
     out += right
     out.append(pages.page2_footer(state, x0, width, height - 1, knob_ui, theme_toast, remote))
     return out

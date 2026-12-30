@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.17.5-blue)
+![Version](https://img.shields.io/badge/version-5.18.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.5/spark-smi_5.17.5_all.deb
-sudo apt install ./spark-smi_5.17.5_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.0/spark-smi_5.18.0_all.deb
+sudo apt install ./spark-smi_5.18.0_all.deb
 spark-smi -l
 ```
 
@@ -351,13 +351,18 @@ startup, into a small `.caps` dict, and the page builders consult it before
 drawing anything. A missing sensor doesn't print `N/A` in a field that looks
 broken — the field is simply absent.
 
-The clearest example is the fan. On the GB10 (and any SoC matching the
-unified-memory heuristic below), there is no independent fan controller NVML
-or `nvidia-smi` can query — `caps["fan"]` comes back `False`, and the GPU
-card's `FAN` field is dropped from that row entirely rather than showing a
+The clearest example is the GPU fan. On the GB10 (and any SoC matching the
+unified-memory heuristic below), there is no fan that NVML or `nvidia-smi`
+can query — `caps["fan"]` comes back `False`, and the GPU card's `FAN` field is dropped from that row entirely rather than showing a
 permanent, misleading `0%` or `N/A`. Drop the same code onto a machine with a
 real fan-equipped GPU and the field reappears on its own — nothing about the
 rendering path changed, only what the probe returned.
+
+The DGX Spark's own two fans are read from the kernel instead: its
+`acpi_fan` driver reports their speed in rpm, without root. Page 1 shows them
+in the CPU title, page 2 in THERMALS and on the GB10's panel. Fans on other
+machines' board sensor chips show the same way, once they have turned. A
+kernel or firmware that does not report them shows no fan.
 
 The same pattern holds everywhere: `power_draw`/`power_limit` are probed
 independently (GB10 reports draw but not limits), `mem_local` flips to
@@ -1177,6 +1182,7 @@ bytes, hertz, watts, degrees Celsius, and ratios from 0 to 1.
 | `network_up`, `network_speed_bits_per_second`, `network_{receive,transmit}_bits_per_second` | `interface`, `hardware` |
 | `disk_{read,write}_bytes_per_second`, `disk_temperature_celsius`, `disk_used_ratio` | `device`, `model` |
 | `sensor_temperature_celsius` | `source`, `sensor` |
+| `fan_speed_rpm` | `source`, `fan` |
 | `power_rail_watts`, `power_rail_cap_watts` (spbm) | `rail` |
 
 - As on the screen, a missing sensor exports nothing, never a 0.
@@ -1446,8 +1452,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.5/spark-smi_5.17.5_all.deb
-sudo apt install ./spark-smi_5.17.5_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.0/spark-smi_5.18.0_all.deb
+sudo apt install ./spark-smi_5.18.0_all.deb
 spark-smi -l
 ```
 
