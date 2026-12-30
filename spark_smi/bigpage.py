@@ -177,7 +177,7 @@ def _dials_keyed(state):
     if vm is not None and getattr(vm, "total", 0):
         used = vm.total - getattr(vm, "available", vm.total - getattr(vm, "used", 0))
         out.append(("memory", (vm.percent / 100, f"{vm.percent:.0f}%",
-                               f"{used / 2**30:.0f}/{vm.total / 2**30:.0f} GiB", "MEMORY", None)))
+                               f"{term.gigs(used):.0f}/{term.gigs(vm.total):.0f} {term.gig_unit()}", "MEMORY", None)))
     gpus = state.get("gpus") or []
     caps = (state.get("caps") or {}).get("gpu") or []
     for g in gpus:

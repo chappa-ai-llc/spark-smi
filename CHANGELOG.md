@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.17.4] — 2026-12-30
+
+### Fixed
+
+- **GB mode covers every size.** After `u`, the short sizes (page 1 at 80
+  columns, the dials, the cluster and task pages) stayed in GiB beside
+  others in GB. (#37)
+- **Page 3's FABRIC total counts the fabric ports only,** as the dials do.
+  It added the management port's traffic. The fleet table's FAB columns too.
+  (#37)
+- With `--cluster`, the footer of pages 1, 2 and 5 offers pages 3 and 4 as
+  well. (#37)
+- A terminal that is too small says so instead of staying blank, and page 3
+  at 80 columns keeps a space before its memory graph. (#37)
+
+**Config changes:** Nothing to do.
+
 ## [5.17.3] — 2026-12-30
 
 ### Added
@@ -1004,6 +1021,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.17.4]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.4
 [5.17.3]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.3
 [5.17.2]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.2
 [5.17.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.0

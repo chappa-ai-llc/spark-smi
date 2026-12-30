@@ -534,6 +534,9 @@ cancels a focus that left the screen (#23).
   a floor -- `tests/test_themes.py` enforces the floors.
 - Unit/temperature toggles are module globals in `term.py`
   (`USE_FAHRENHEIT`, `USE_DECIMAL_UNITS`) flipped by keypress in `main_loop`.
+  Print sizes through `term.fmt_mem`, or `term.gigs`/`gig_unit` for short
+  forms, and rates through `term.fmt_rate`: never divide by 1024 or 1e9 in
+  a page (#36, #37).
 - Errors are swallowed broadly (bare `except Exception: pass`) by design —
   the dashboard must keep rendering with degraded data rather than crash.
 - CLI args are parsed by hand (`app.py`'s `_parse_args`), not argparse. `-n

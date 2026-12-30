@@ -275,7 +275,7 @@ def _box_lines(view, m, cw, detail):
         temp = m.get("cpu_temp")
         line("CPU", m.get("cpu_pct", 0), term.fmt_temp(temp) if temp is not None else "")
         used = m.get("mem_used")
-        line("MEM", m.get("mem_pct", 0), f"{used / 1024 ** 3:.0f}G" if used else "")
+        line("MEM", m.get("mem_pct", 0), f"{term.gigs(used):.0f}G" if used else "")
     if detail == "max":
         g_ = _glyphs()
         rx, tx = m.get("rx_sum") or 0, m.get("tx_sum") or 0

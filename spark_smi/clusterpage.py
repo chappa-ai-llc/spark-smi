@@ -258,7 +258,7 @@ def cluster_dials(infos, total):
     mem_t = sum((i["m"] or {}).get("mem_total") or 0 for i in up)
     mem_u = sum((i["m"] or {}).get("mem_used") or 0 for i in up)
     if mem_t:
-        out.append((mem_u / mem_t, f"{mem_u / mem_t * 100:.0f}%", f"{mem_u / 2**30:.0f}/{mem_t / 2**30:.0f} GiB",
+        out.append((mem_u / mem_t, f"{mem_u / mem_t * 100:.0f}%", f"{term.gigs(mem_u):.0f}/{term.gigs(mem_t):.0f} {term.gig_unit()}",
                     "MEMORY", None))
     cap = sum(i.get("fab_cap") or 0 for i in up)
     if cap:
@@ -359,7 +359,7 @@ def _build_column(y, x, w, info, v, span, selected, alerts, extra=0):
     mr = []
     if m.get("mem_total"):
         mr = [("MEM ", 6), (f"{m.get('mem_pct', 0):.0f}%", 8),
-              (f" · {(m.get('mem_used') or 0) / 2**30:.0f}/{m['mem_total'] / 2**30:.0f} GiB", 3)]
+              (f" · {term.gigs(m.get('mem_used') or 0):.0f}/{term.gigs(m['mem_total']):.0f} {term.gig_unit()}", 3)]
     mem_chart = bool(v["mem"]) and _enough(info.get("mem_hist"))
     p.add_row(bigpage._row(1, head), right=[] if mem_chart else mr)
     ch = v["cpu"] + (0 if n_g else extra)
