@@ -507,28 +507,29 @@ def fmt_disk_size(bytes_val):
         return f"{b / (div ** 4):.2f}T"
     return f"{b / (div ** 3):.1f}G"
 
+def rate_unit(value, mode="bit"):
+    """(divisor, unit, decimals) a rate reads best in. Steps down as far as
+    k, so that only no traffic reads as zero (#36)."""
+    u = "B/s" if mode == "byte" else "b/s"
+    if value >= 1e8:   # from a tenth of a giga, e.g. "0.94 Gb/s"
+        return 1e9, "G" + u, 1 if value >= 1e9 and mode != "byte" else 2
+    if value >= 1e6:
+        return 1e6, "M" + u, 0 if value >= 1e7 else 1
+    if value >= 500:
+        return 1e3, "k" + u, 0
+    return 1e6, "M" + u, 0
+
 def fmt_rate(value, mode="bit"):
-    """Formats a throughput value for the NETWORK/STORAGE panels.
-    mode="byte": value is bytes/s, rendered at storage-throughput scale, e.g.
-    "1.18 GB/s" -- fixed-unit, no auto-scaling through k/M/G, matching how
-    the mockups show even sub-1 values in-unit ("0.02 GB/s") rather than
-    dropping to MB/s.
-    mode="bit": value is bits/s (NIC rates). Idle/low-rate links spend most
-    of their life well under 1 Gb/s, where a fixed Gb/s unit prints "0.0
-    Gb/s" forever -- so this mode has one unit step: >=100 Mbit/s renders in
-    Gb/s (2dp below 1 Gb/s so "0.94 Gb/s"/"0.11 Gb/s" keep precision, 1dp at
-    or above 1 Gb/s -- "3.2 Gb/s", "142.6 Gb/s"); below 100 Mbit/s renders as
-    integer Mb/s ("12 Mb/s", "0 Mb/s")."""
+    """A throughput for the NETWORK/STORAGE panels, at most 10 cells for any
+    real port. mode="byte": bytes/s, "1.18 GB/s", "52 MB/s", "1.2 MB/s",
+    "640 kB/s". mode="bit": bits/s, "142.6 Gb/s", "0.94 Gb/s", "12 Mb/s",
+    "270 kb/s". Nothing at all is "0 MB/s" or "0 Mb/s"."""
     try:
         v = float(value)
     except Exception:
         return "N/A"
-    if mode == "byte":
-        return f"{v / 1e9:.2f} GB/s"
-    if v >= 1e8:  # >= 100 Mbit/s
-        gbps = v / 1e9
-        return f"{gbps:.1f} Gb/s" if gbps >= 1 else f"{gbps:.2f} Gb/s"
-    return f"{int(round(v / 1e6))} Mb/s"
+    div, unit, dp = rate_unit(v, mode)
+    return f"{v / div:.{dp}f} {unit}"
 
 
 # --- Bars ----------------------------------------------------------------

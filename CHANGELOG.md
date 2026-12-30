@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.17.3] — 2026-12-30
+
+### Added
+
+- The MEMORY panel's title says how much memory is available to programs.
+  (#35)
+
+### Fixed
+
+- **Page 1's memory shares now add up to the total.** "free" also held the
+  page cache, which has a share of its own, so the cache counted twice. It
+  is now only the memory nothing uses. (#35)
+- **Small network and disk rates no longer read as zero.** They step down to
+  Mb/s and kb/s, or MB/s and kB/s: a disk writing 1.2 MB/s showed
+  `0.00 GB/s`. (#36)
+
+**Config changes:** Nothing to do.
+
 ## [5.17.2] — 2026-12-30
 
 ### Fixed
@@ -986,6 +1004,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.17.3]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.3
 [5.17.2]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.2
 [5.17.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.0
 [5.16.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.16.0

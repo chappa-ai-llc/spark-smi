@@ -439,9 +439,7 @@ _SCALE_W = 11
 
 
 def _net_scale(v, mode):
-    if mode == "byte":
-        return f"{v / 1e9:.2f} GB/s" if v >= 1e8 else f"{v / 1e6:.0f} MB/s"
-    return f"{v / 1e9:.1f} Gb/s" if v >= 1e8 else f"{v / 1e6:.0f} Mb/s"
+    return term.fmt_rate(v, mode)
 
 
 def _mirror_block(p, inner, info_rows, up, down, half, span, floor, mode, measure):
