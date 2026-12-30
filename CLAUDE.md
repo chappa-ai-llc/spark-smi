@@ -386,8 +386,8 @@ the already-built page.
 
 Each collector probes hardware support **once**, into a `.caps` dict, e.g.
 `GpuCollector` per GPU: `{fan, power_draw, power_limit, mem_local, pcie,
-clocks, proc_util}`. `mem_local=False` means unified memory (GB10 today: any GPU name
-matching `_is_unified_soc()`'s `GB\d{2,3}` heuristic) — GPU memory is
+clocks, proc_util}`. `mem_local=False` means unified memory (the GB10 by name, else
+a GPU that never reports memory of its own; a GB200 does, #43) — GPU memory is
 replaced with `psutil.virtual_memory()`, "(Unified)" is appended to the name,
 and `fan` is forced off. Pages consult `.caps` to include/exclude fields
 outright on page 1, or show a dimmed "unsupported" note on page 2 — never a
@@ -528,6 +528,14 @@ can't take the render loop down. After each page-2 frame, `pages.knobs_shown(bui
 registry)` keeps only knobs some drawn panel lists in its `knobs` (and counts
 panels with a `gpu_idx`); `KnobUI.limit_to()` makes that the key registry and
 cancels a focus that left the screen (#23).
+
+### No assumptions about the machine
+
+The app runs on machines we have never seen (#43). Decide from what the
+hardware reports, never from a product name, a sensor's place in a list, a
+/24 network or a short command time-out. A value whose source is not known
+to be right is left out (`_pick_cpu_temp`). Clean-up ends only our own
+processes. `tests/test_other_machines.py` holds one case per past mistake.
 
 ### Other conventions
 
