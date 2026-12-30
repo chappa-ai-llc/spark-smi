@@ -47,6 +47,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import aptrepo
 import debpkg
 
 REPO = Path(__file__).resolve().parent.parent
@@ -389,10 +390,12 @@ def verify_pypi(files, version, tries=VERIFY_TRIES, wait=VERIFY_WAIT):
 
 
 def github_release(token, version, body, repo=GITHUB_REPO):
-    """Publish the GitHub release for the existing tag and mark it Latest.
+    """Publish the GitHub release for the existing tag. It is not Latest
+    until make_latest(), so apt and the "latest" links never meet a release
+    whose files are still being attached (#41).
     Returns GitHub's release object (html_url, upload_url, ...)."""
     payload = {"tag_name": f"v{version}", "name": f"SPARK-SMI {version}",
-               "body": body, "make_latest": "true"}
+               "body": body, "make_latest": "false"}
     req = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/releases",
         data=json.dumps(payload).encode("utf-8"), method="POST",
@@ -405,6 +408,22 @@ def github_release(token, version, body, repo=GITHUB_REPO):
             return json.load(r)
     except urllib.error.HTTPError as e:
         raise ReleaseError(f"GitHub release failed: HTTP {e.code}: "
+                           f"{e.read().decode('utf-8', 'replace')[:300]}")
+
+
+def make_latest(token, page):
+    """Mark the release Latest, once its files are attached."""
+    req = urllib.request.Request(
+        page["url"], data=json.dumps({"make_latest": "true"}).encode("utf-8"), method="PATCH",
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise ReleaseError(f"GitHub did not mark the release Latest: HTTP {e.code}: "
                            f"{e.read().decode('utf-8', 'replace')[:300]}")
 
 
@@ -527,6 +546,16 @@ def release(version, dry_run, deb_out=None):
         check_metadata(files, version)
         deb = build_package(py, tmp, files[0], version)
         deb_sha = hashlib.sha256(deb.read_bytes()).hexdigest()
+        # The apt repository's two files (#41), signed and checked before
+        # anything is published. A dry run has no key, so it checks the index.
+        apt_files = []
+        try:
+            if dry_run:
+                aptrepo.release_file(aptrepo.packages(deb), version)
+            elif aptrepo.enabled():
+                apt_files = aptrepo.build(deb, version, tmp, aptrepo.key_file())
+        except aptrepo.AptError as e:
+            raise ReleaseError(f"apt repository: {e}")
         if dry_run:
             if deb_out:
                 shutil.copy2(deb, Path(deb_out) / deb.name)
@@ -555,6 +584,23 @@ def release(version, dry_run, deb_out=None):
             print(f"attached {dashboard.name}", flush=True)
         except ReleaseError as e:
             problems.append(str(e))
+        for path in apt_files:
+            try:
+                data = path.read_bytes()
+                asset = upload_asset(github_token, page, path, "text/plain")
+                verify_asset(asset, hashlib.sha256(data).hexdigest(), len(data), path.name)
+                print(f"attached {path.name}", flush=True)
+            except ReleaseError as e:
+                problems.append(str(e))
+        if problems:
+            # Not Latest: apt and the download links stay on the last good one.
+            print("not marked Latest: a file is missing", flush=True)
+        else:
+            try:
+                make_latest(github_token, page)
+                print("marked Latest", flush=True)
+            except ReleaseError as e:
+                problems.append(str(e))
         verify_pypi(files, version)
         print(f"PyPI holds the built files for {PROJECT} {version}")
         if problems:

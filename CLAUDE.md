@@ -86,6 +86,15 @@ temp directory cannot execute files, so twine's native dependencies (`nh3`,
 reason. PyPI versions are immutable: after a failed run, fix it and tag a
 newer version, never re-tag.
 
+The apt repository (#41, `deploy/aptrepo.py`) is the release itself: with
+`Packages` and a signed `InRelease` beside the .deb, apt reads
+`releases/latest/download` as a flat repository. The public key,
+`deploy/apt/spark-smi.asc`, turns it on; from then on a run without the
+private key (`APT_SIGNING_KEY_FILE`), or with another one, stops before it
+publishes. `make_latest()` marks a release Latest only once every file is
+attached, so never create it as Latest: apt would meet a half-made one. A
+later release without the two files would break every user's `apt update`.
+
 `deploy/requirements-release.txt` pins the build tools by hash. After changing
 the `.in` file, regenerate it from `deploy/` with pip-tools, on the same Python
 minor version as the releaser (3.13):

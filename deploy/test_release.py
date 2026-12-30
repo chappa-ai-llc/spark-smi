@@ -373,7 +373,14 @@ class GithubRelease(unittest.TestCase):
         self.assertEqual(req.get_header("Authorization"), "Bearer tok")
         self.assertEqual(json.loads(req.data), {
             "tag_name": "v1.2.0", "name": "SPARK-SMI 1.2.0",
-            "body": "notes", "make_latest": "true"})
+            "body": "notes", "make_latest": "false"})
+
+    def test_make_latest_patches_the_release(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"{}")) as m:
+            release.make_latest("tok", {"url": "https://api/r/1"})
+        req = m.call_args[0][0]
+        self.assertEqual((req.full_url, req.get_method()), ("https://api/r/1", "PATCH"))
+        self.assertEqual(json.loads(req.data), {"make_latest": "true"})
 
 
 class DebAsset(unittest.TestCase):
@@ -450,7 +457,7 @@ class ReleaseOrder(unittest.TestCase):
                 release.release("1.2.0", dry_run=False)
             run.assert_not_called()
 
-    def real_run(self, verify=None, asset_error=None, dash_error=None):
+    def real_run(self, verify=None, asset_error=None, dash_error=None, apt=False):
         """A real run with no network or tools: returns the commands and calls."""
         calls, cmds, uploads = [], [], []
 
@@ -478,6 +485,17 @@ class ReleaseOrder(unittest.TestCase):
                 raise dash_error
             return {"browser_download_url": "https://g/d"}
 
+        def fake_key():
+            if apt == "no key":
+                raise release.aptrepo.AptError("no key")
+            return "k"
+
+        def fake_apt(deb, version, out, key):
+            made = [Path(out) / "Packages", Path(out) / "InRelease"]
+            for path in made:
+                path.write_text("x")
+            return made
+
         def fake_verify(*a):
             calls.append("verify")
             if verify:
@@ -502,6 +520,10 @@ class ReleaseOrder(unittest.TestCase):
                 mock.patch.object(release, "verify_pypi", side_effect=fake_verify), \
                 mock.patch.object(release, "upload_asset", side_effect=fake_asset), \
                 mock.patch.object(release, "verify_asset"), \
+                mock.patch.object(release, "make_latest", side_effect=lambda *a: calls.append("latest")), \
+                mock.patch.object(release.aptrepo, "enabled", return_value=apt), \
+                mock.patch.object(release.aptrepo, "key_file", side_effect=fake_key), \
+                mock.patch.object(release.aptrepo, "build", side_effect=fake_apt), \
                 mock.patch("shutil.which", return_value=None), \
                 mock.patch("shutil.copytree", side_effect=fake_copy):
             make_source(Path(d))
@@ -517,14 +539,14 @@ class ReleaseOrder(unittest.TestCase):
 
     def test_upload_then_page_then_deb_then_verify(self):
         calls, _ = self.real_run()
-        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify"])
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "latest", "verify"])
         self.assertIn("sudo apt install ./spark-smi_1.2.0_all.deb", self.notes)
         self.assertIn("### Grafana dashboard", self.notes)
         self.assertRegex(self.notes, r"SHA-256 `[0-9a-f]{64}`")
 
     def test_page_is_made_even_when_verify_fails(self):
         calls, _ = self.real_run(verify=release.ReleaseError("bad"))
-        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify",
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "latest", "verify",
                                  "failed: bad"])
 
     def test_failed_deb_upload_still_verifies_pypi_then_fails(self):
@@ -536,6 +558,15 @@ class ReleaseOrder(unittest.TestCase):
         calls, _ = self.real_run(dash_error=release.ReleaseError("dash"))
         self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "verify",
                                  "failed: dash"])
+
+    def test_apt_files_go_up_before_latest(self):
+        calls, _ = self.real_run(apt=True)
+        self.assertEqual(calls, ["upload", "upload", "page", self.DEB, self.DASH, "asset Packages",
+                                 "asset InRelease", "latest", "verify"])
+
+    def test_a_missing_key_stops_before_anything_is_published(self):
+        calls, _ = self.real_run(apt="no key")
+        self.assertEqual(calls, ["failed: apt repository: no key"])
 
     def test_nvml_wheel_is_fetched_by_hash(self):
         _, cmds = self.real_run()
