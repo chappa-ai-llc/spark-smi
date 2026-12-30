@@ -28,8 +28,26 @@ except Exception:
 
 
 def _is_unified_soc(name):
-    """GB10 today; GB\\d+ catches future Grace-Blackwell unified-memory SoCs."""
-    return re.search(r"\bGB\d{2,3}\b", str(name)) is not None
+    """The GB10 by name. Any other unified-memory SoC is found by what it
+    reports: no memory of its own (_nvml_caps_probe's mem_local). The number
+    alone says nothing: a GB200 has its own HBM (#43)."""
+    return re.search(r"\bGB10\b", str(name)) is not None
+
+
+# nvidia-smi can take seconds on a machine with many GPUs or without
+# persistence mode; a short limit there made every GPU disappear (#43).
+SMI_TIMEOUT = 5
+
+
+def _nvml_count():
+    """GPUs NVML sees, or None when it cannot say."""
+    if not HAS_NVML:
+        return None
+    try:
+        pynvml.nvmlInit()
+        return pynvml.nvmlDeviceGetCount()
+    except Exception:
+        return None
 
 
 # =========================================================================
@@ -204,13 +222,27 @@ def _cluster_max_freq_ghz(cores):
         return freq / 1_000_000.0
     return _proc_cpuinfo_mhz(cores)
 
+CPU_TEMP_SENSORS = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal", "x86_pkg_temp")
+
+def _pick_cpu_temp(temps):
+    """The CPU's temperature from psutil's {sensor: [entries]}, else "N/A":
+    a known CPU sensor, one named for the CPU or SoC, or the hottest ACPI
+    zone (the DGX Spark's chip has only those). Never just any sensor: the
+    first in the list was a network card on a DGX Spark (#42)."""
+    def first(key):
+        return next((e.current for e in temps[key] if isinstance(e.current, (int, float))), None)
+
+    named = [k for k in temps if re.search(r"(^|[^a-z])(cpu|soc)([^a-z]|$)", k.lower())]
+    for key in [k for k in CPU_TEMP_SENSORS if k in temps] + named:
+        value = first(key)
+        if value is not None:
+            return value
+    zones = [v for v in (first(k) for k in temps if re.fullmatch(r"acpitz(_\d+)?", k)) if v is not None]
+    return max(zones) if zones else "N/A"
+
 def _get_cpu_temp():
     try:
-        temps = psutil.sensors_temperatures()
-        for k in ['cpu_thermal', 'soc_thermal', 'coretemp', 'thermal_zone0']:
-            if k in temps:
-                return temps[k][0].current
-        return list(temps.values())[0][0].current
+        return _pick_cpu_temp(psutil.sensors_temperatures())
     except Exception:
         return "N/A"
 
@@ -293,7 +325,7 @@ def _nvml_gpu_alloc_sum():
         except Exception:
             name = ""
         # Discrete GPU -> its allocations live in VRAM, not system RAM.
-        if not _is_unified_soc(name):
+        if not _is_unified_soc(name) and _nvml_own_memory(h):
             continue
         seen = {}
         for getter in (getattr(pynvml, "nvmlDeviceGetComputeRunningProcesses", None),
@@ -613,7 +645,7 @@ def _gpu_names():
             pass
     if shutil.which("nvidia-smi"):
         try:
-            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=1)
+            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=SMI_TIMEOUT)
             lines = [l for l in res.stdout.strip().split("\n") if l.startswith("GPU")]
             return [re.sub(r"^GPU \d+:\s*", "", l).split(" (UUID")[0] for l in lines]
         except Exception:
@@ -628,7 +660,7 @@ def _cli_caps_probe(idx):
     try:
         q = "power.draw,fan.speed,power.limit,memory.total,clocks.sm"
         res = subprocess.run(["nvidia-smi", f"--id={idx}", f"--query-gpu={q}", "--format=csv,noheader,nounits"],
-                              capture_output=True, text=True, timeout=1)
+                              capture_output=True, text=True, timeout=SMI_TIMEOUT)
         if res.returncode == 0:
             vals = [v.strip() for v in res.stdout.split(",")]
             keys = ["power_draw", "fan", "power_limit", "mem_local", "clocks"]
@@ -645,13 +677,39 @@ def _cli_clock_available(idx):
     fallback -- try NVML first, only shell out if that failed."""
     try:
         res = subprocess.run(["nvidia-smi", f"--id={idx}", "--query-gpu=clocks.sm", "--format=csv,noheader,nounits"],
-                              capture_output=True, text=True, timeout=1)
+                              capture_output=True, text=True, timeout=SMI_TIMEOUT)
         if res.returncode == 0:
             v = res.stdout.strip()
             return v not in ("", "N/A") and "[Not" not in v
     except Exception:
         pass
     return False
+
+def _nvml_own_memory(handle):
+    """Whether a GPU reports memory of its own (a unified SoC does not)."""
+    try:
+        return bool(pynvml.nvmlDeviceGetMemoryInfo(handle).total)
+    except Exception:
+        return False
+
+def _with_memory(gpu, key, last={}):
+    """Settles a GPU's memory fields once every source was asked. A GPU that
+    ever reported its own memory keeps its last reading through a failed
+    one; only a GPU that never did shares the system's (#43). 0 bytes in use
+    is a reading, not a missing one."""
+    if not _is_unified_soc(gpu["name"]):
+        if gpu["mem_total"] not in ("N/A", 0, None):
+            last[key] = (gpu["mem_used"], gpu["mem_total"])
+        if key in last:
+            gpu["mem_used"], gpu["mem_total"] = last[key]
+            return gpu
+    ram = psutil.virtual_memory()
+    gpu["mem_used"], gpu["mem_total"] = ram.used, ram.total
+    if "Unified" not in gpu["name"]:
+        gpu["name"] += " (Unified)"
+    if _is_unified_soc(gpu["name"]):
+        gpu["fan"] = "None"
+    return gpu
 
 def _nvml_caps_probe(i, name):
     caps = {"fan": False, "power_draw": False, "power_limit": False, "mem_local": True, "pcie": False, "clocks": False,
@@ -701,14 +759,16 @@ def _collect_gpus():
     """Per-GPU live sample. Tries NVML first, falls back per-field to
     `nvidia-smi --query-gpu` CSV, then degrades to "N/A" -- never crash on
     missing sensors."""
-    if not shutil.which("nvidia-smi"):
+    count = _nvml_count()
+    if count is None and not shutil.which("nvidia-smi"):
         return []
     try:
-        res_l = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=1)
-        gpu_lines = [line for line in res_l.stdout.strip().split('\n') if line.startswith("GPU")]
+        if count is None:
+            res_l = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=SMI_TIMEOUT)
+            count = sum(line.startswith("GPU") for line in res_l.stdout.split("\n"))
         gpus = []
 
-        for i, line in enumerate(gpu_lines):
+        for i in range(count):
             gid = str(i)
             gpu = {"id": gid, "name": "Unknown", "temp": "N/A", "util": 0,
                    "mem_used": "N/A", "mem_total": "N/A", "pwr_str": "N/A", "fan": "N/A",
@@ -888,7 +948,7 @@ def _collect_gpus():
                     query = ("name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw,"
                              "fan.speed,clocks.sm,clocks.max.sm,pci.bus_id")
                     cmd = ["nvidia-smi", f"--id={gid}", f"--query-gpu={query}", "--format=csv,noheader,nounits"]
-                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=SMI_TIMEOUT)
                     if res.returncode == 0:
                         r = [x.strip() for x in res.stdout.split(',')]
                         if gpu["name"] == "Unknown":
@@ -899,7 +959,7 @@ def _collect_gpus():
 
                         # Memory fallback (MiB in the CSV) so discrete GPUs
                         # without NVML don't fall into the unified-RAM path
-                        if gpu["mem_used"] in ["N/A", 0] and "N/A" not in r[3] and "N/A" not in r[4]:
+                        if gpu["mem_total"] in ["N/A", 0] and "N/A" not in r[3] and "N/A" not in r[4]:
                             gpu["mem_used"] = int(float(r[3]) * 1024 * 1024)
                             gpu["mem_total"] = int(float(r[4]) * 1024 * 1024)
 
@@ -916,15 +976,7 @@ def _collect_gpus():
                 except Exception:
                     pass
 
-            # Unified-memory SoC / architecture special case
-            if _is_unified_soc(gpu['name']) or gpu['mem_used'] in ["N/A", 0]:
-                sys_ram = psutil.virtual_memory()
-                gpu["mem_used"], gpu["mem_total"] = sys_ram.used, sys_ram.total
-                if "Unified" not in gpu['name']:
-                    gpu['name'] += " (Unified)"
-                if _is_unified_soc(gpu['name']):
-                    gpu["fan"] = "None"
-
+            _with_memory(gpu, i)
             gpus.append(gpu)
         return gpus
     except Exception:

@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.18.0-blue)
+![Version](https://img.shields.io/badge/version-5.18.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.0/spark-smi_5.18.0_all.deb
-sudo apt install ./spark-smi_5.18.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.1/spark-smi_5.18.1_all.deb
+sudo apt install ./spark-smi_5.18.1_all.deb
 spark-smi -l
 ```
 
@@ -351,8 +351,8 @@ startup, into a small `.caps` dict, and the page builders consult it before
 drawing anything. A missing sensor doesn't print `N/A` in a field that looks
 broken — the field is simply absent.
 
-The clearest example is the GPU fan. On the GB10 (and any SoC matching the
-unified-memory heuristic below), there is no fan that NVML or `nvidia-smi`
+The clearest example is the GPU fan. On the GB10 (and any other
+unified-memory SoC), there is no fan that NVML or `nvidia-smi`
 can query — `caps["fan"]` comes back `False`, and the GPU card's `FAN` field is dropped from that row entirely rather than showing a
 permanent, misleading `0%` or `N/A`. Drop the same code onto a machine with a
 real fan-equipped GPU and the field reappears on its own — nothing about the
@@ -367,8 +367,8 @@ kernel or firmware that does not report them shows no fan.
 
 The same pattern holds everywhere: `power_draw`/`power_limit` are probed
 independently (GB10 reports draw but not limits), `mem_local` flips to
-`False` on any GPU name matching `GB\d{2,3}` (unified memory — system RAM is
-shown instead, with "(Unified)" appended to the name), `pcie`/`clocks` gate
+`False` on a GPU that reports no memory of its own, like the GB10 (unified
+memory — system RAM is shown instead, with "(Unified)" appended to the name), `pcie`/`clocks` gate
 the page-2 detail rows, and `spbm`/RDMA/SMART availability each gate their
 own panels or rows the same way. Page 2's power/clock **knobs** go a step
 further and gate on *writability*, not just readability — see "Power tuning
@@ -1453,8 +1453,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.0/spark-smi_5.18.0_all.deb
-sudo apt install ./spark-smi_5.18.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.1/spark-smi_5.18.1_all.deb
+sudo apt install ./spark-smi_5.18.1_all.deb
 spark-smi -l
 ```
 

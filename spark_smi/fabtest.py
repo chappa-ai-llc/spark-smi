@@ -36,7 +36,7 @@ import subprocess
 import threading
 import time
 
-from . import cluster
+from . import cluster, topomap
 
 # --- perftest port ranges -------------------------------------------------
 BW_BASE_PORT = 18515      # rail i's bandwidth test uses BW_BASE_PORT + i
@@ -64,7 +64,10 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 
 # Processes matched by the final teardown sweep (bracket-first-char trick so
 # `pkill -f` doesn't match its own /proc/self/cmdline containing the pattern).
-_KILL_PATTERNS = ("ib_write_bw", "ib_write_lat", "iperf3")
+# Only commands on this module's own ports (#43): someone else's iperf3 or
+# perftest on the same node is not ours to end.
+_OUR_PORTS = "|".join(str(p) for p in range(BW_BASE_PORT, LAT_PORT + 1))
+_KILL_PATTERNS = tuple(rf"{tool} (.* )?-p ({_OUR_PORTS})( |$)" for tool in ("ib_write_bw", "ib_write_lat", "iperf3"))
 
 
 def _is_local(host):
@@ -90,18 +93,10 @@ def node_rails(sample):
     return [r for r in rows if r.get("ip")][:MAX_RAILS]
 
 
-def _subnet24(ip):
-    try:
-        parts = str(ip).split(".")
-        return ".".join(parts[:3]) if len(parts) == 4 else None
-    except Exception:
-        return None
-
-
 def pair_rails(src_rails, dst_rails):
-    """[(src_rail, dst_rail_or_None), ...], one entry per src rail. Real
-    topology (verified, CLAUDE.md): each rail pair lives on its own /24
-    subnet (node-1 enp1s0f0np0=10.x.y.11 <-> node-2's 10.x.y.12, etc.) -- so the primary match is "same /24 network". Any src rail that
+    """[(src_rail, dst_rail_or_None), ...], one entry per src rail. Rails that
+    reach each other share an IP network, so the primary match is the same
+    network by its real prefix (topomap.net_key, #43). Any src rail that
     doesn't find a subnet match falls back to positional pairing against
     whatever dst rails are left, both sides sorted by (port, rdma_dev) --
     keeps pairing deterministic even against a node whose rails aren't on
@@ -111,13 +106,13 @@ def pair_rails(src_rails, dst_rails):
     used_ids = set()
     pairs, unmatched = [], []
     for sr in src_rails:
-        sub = _subnet24(sr.get("ip"))
+        sub = topomap.net_key(sr)
         match = None
         if sub:
             for dr in dst_sorted:
                 if id(dr) in used_ids:
                     continue
-                if _subnet24(dr.get("ip")) == sub:
+                if topomap.net_key(dr) == sub:
                     match = dr
                     break
         if match is not None:

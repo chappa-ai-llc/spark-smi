@@ -40,7 +40,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.18.0"
+    VERSION = "5.18.1"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -951,9 +951,8 @@ _LOCAL_DOMAINS_CACHE = None
 
 def _local_domains():
     """Candidate DNS suffixes for short-name entries, best source first:
-    reverse-PTR of our own primary IP (the only source that told the truth
-    on the reference network — getfqdn() said 'localhost' and the DHCP
-    search domain pointed at an AD zone that doesn't hold these hosts),
+    reverse-PTR of our own primary IP (it can be right where getfqdn() says
+    'localhost' and the search domain names another zone),
     then getfqdn, then resolv.conf search domains. Cached — three probes
     per process is enough."""
     global _LOCAL_DOMAINS_CACHE
