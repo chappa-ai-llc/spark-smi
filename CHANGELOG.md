@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.19.1] — 2026-12-30
+
+### Fixed
+
+- **`--setup-agent --tls` works where you had copied another node's own
+  certificate to `ca.crt`,** the way to trust it before `--trust` came. It
+  stopped there, with advice that could not work. The certificate now moves
+  to `trusted.crt` and `--cluster` keeps trusting that node on port 8817. (#45)
+
+**Config changes:** Nothing to do. If that node's agent uses another port, run
+`spark-smi --trust NODE:PORT` once after `--tls`.
+
 ## [5.19.0] — 2026-12-30
 
 ### Added
@@ -1083,6 +1095,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.19.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.19.1
 [5.19.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.19.0
 [5.18.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.1
 [5.18.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.0
