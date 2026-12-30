@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.8"
 authors = [
-    { name = "chappa-ai-llc", email = "james@chappa.ai" }
+    { name = "chappa-ai-llc", email = "support@chappa.ai" }
 ]
 keywords = ["nvidia", "dgx", "spark", "gb10", "grace-blackwell", "monitoring", "tui", "gpu"]
 classifiers = [

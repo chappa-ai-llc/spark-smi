@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The package's contact address is now support@chappa.ai.
+
 ## [5.19.1] — 2026-12-30
 
 ### Fixed

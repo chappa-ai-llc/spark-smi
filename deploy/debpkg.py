@@ -31,7 +31,7 @@ LIBDIR = "usr/lib/spark-smi"
 UNIT = "usr/lib/systemd/system/spark-smi.service"
 UNIT_SOURCE = Path(__file__).resolve().parent.parent / "spark_smi" / "spark-smi.service"
 HOMEPAGE = "https://github.com/chappa-ai-llc/spark-smi"
-MAINTAINER = "chappa-ai-llc <james@chappa.ai>"
+MAINTAINER = "chappa-ai-llc <support@chappa.ai>"
 # Floors from pyproject.toml (requires-python) and requirements.in (psutil).
 DEPENDS = "python3 (>= 3.8), python3-psutil (>= 5.9.0)"
 
