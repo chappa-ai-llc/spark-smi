@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [5.17.1] — 2026-12-30
+## [5.17.2] — 2026-12-30
 
 ### Fixed
 
@@ -986,7 +986,7 @@ is still there, on page 1.
 
 - Initial public release.
 
-[5.17.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.1
+[5.17.2]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.2
 [5.17.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.0
 [5.16.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.16.0
 [5.15.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.15.0

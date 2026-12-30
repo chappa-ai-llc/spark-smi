@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.17.1-blue)
+![Version](https://img.shields.io/badge/version-5.17.2-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.1/spark-smi_5.17.1_all.deb
-sudo apt install ./spark-smi_5.17.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.2/spark-smi_5.17.2_all.deb
+sudo apt install ./spark-smi_5.17.2_all.deb
 spark-smi -l
 ```
 
@@ -1445,8 +1445,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.1/spark-smi_5.17.1_all.deb
-sudo apt install ./spark-smi_5.17.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.17.2/spark-smi_5.17.2_all.deb
+sudo apt install ./spark-smi_5.17.2_all.deb
 spark-smi -l
 ```
 
