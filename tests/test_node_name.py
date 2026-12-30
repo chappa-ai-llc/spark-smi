@@ -94,6 +94,24 @@ class DisplayNameTest(unittest.TestCase):
         agg = self._aggregator()
         self.assertEqual([m.is_local for m in agg.members], [True, False])
 
+    def test_local_member_found_by_its_own_address(self):
+        """#34: listed by address, this node was polled as a remote one and
+        its GPUs were on page 5 twice."""
+        addr = lambda a: mock.Mock(address=a)
+        nics = {"lo": [addr("127.0.0.1"), addr("::1")],
+                "eth0": [addr("192.0.2.10"), addr("fe80::1%eth0"), addr("2001:db8::a"), addr("00:00:5e:00:53:01")]}
+        hosts = ["192.0.2.10", "192.0.2.11", "2001:DB8:0::a", "fe80::1", "127.0.0.1", "::1", "", "192.0.2"]
+        with mock.patch.object(cluster.psutil, "net_if_addrs", return_value=nics):
+            self.assertEqual([cluster.is_this_machine(h) for h in hosts],
+                             [True, False, True, True, False, False, False, False])
+            self.assertTrue(fabtest._is_local("192.0.2.10"))
+            entries = [{"host": h, "kind": "http", "port": 8817} for h in hosts[:2]]
+            agg = cluster.ClusterAggregator(entries, _FakeState())
+            self.addCleanup(agg.stop)
+            self.assertEqual([m.is_local for m in agg.members], [True, False])
+        with mock.patch.object(cluster.psutil, "net_if_addrs", side_effect=OSError):
+            self.assertFalse(cluster.is_this_machine("192.0.2.10"))
+
     def test_local_view_and_lookups_use_display_name(self):
         node.set_display_name("node-1")
         agg = self._aggregator()

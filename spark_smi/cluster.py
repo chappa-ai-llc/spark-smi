@@ -14,6 +14,7 @@ shape it would have gotten from a local State.sample() call.
 """
 import hmac
 import http.server
+import ipaddress
 import re
 import socket
 import ssl
@@ -30,6 +31,8 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+import psutil
+
 from . import metrics
 from . import node
 from . import tasks
@@ -37,7 +40,7 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.0"
+    VERSION = "5.17.2"
 
 DEFAULT_PORT = 8817
 POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
@@ -60,6 +63,33 @@ def local_hostname():
     own cluster-list entry and by fabtest to choose local vs ssh. Never the
     display name: see node.py."""
     return node.hostname()
+
+
+def _own_addresses():
+    """This machine's interface addresses, loopback left out."""
+    out = set()
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            try:
+                ip = ipaddress.ip_address(a.address.split("%")[0])
+            except ValueError:
+                continue   # a MAC address
+            if not ip.is_loopback:
+                out.add(ip)
+    return out
+
+
+def is_this_machine(host):
+    """True when a cluster-list host is this machine: by its real short
+    hostname, or by one of its own addresses (#34). A loopback address does
+    not count: it can be a tunnel to another node."""
+    if not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host.strip("[]").split("%")[0])
+    except ValueError:
+        return host.split(".")[0] == local_hostname()
+    return ip in _safe(_own_addresses, set())
 
 
 def _safe(fn, default=None):
@@ -1157,8 +1187,7 @@ class ClusterAggregator:
         self._opener = _opener(tls_context)
         self._pinned = {mark: _opener(ctx) for mark, ctx in (pinned or {}).items()}
         self.local_state = local_state
-        here = local_hostname()
-        self.members = [ClusterMember(e, is_local=(e["host"].split(".")[0] == here)) for e in entries]
+        self.members = [ClusterMember(e, is_local=is_this_machine(e["host"])) for e in entries]
         self._pool = ThreadPoolExecutor(max_workers=max(1, min(16, len(self.members) or 1)))
         self._stop = threading.Event()
         self._thread = None
