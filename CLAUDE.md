@@ -36,7 +36,7 @@ page 5's session grouping and confirm gate, --serve TLS and https:// polls, page
 layouts, the big-screen page 1, page 3's big layout and cluster history,
 page 2's big layout and normal-page height fit, page 4's big layout and run history,
 the agent setup command, --trust, the layout presets, page 3 views and settings file, the `?` help overlay,
-the Grafana dashboard and the changelog-matches-VERSION check) and the Debian package build:
+the Grafana dashboard and the changelog-matches-VERSION check, the live loop's keys and sample timing) and the Debian package build:
 `python3 -m unittest discover -s deploy` and
 `python3 -m unittest discover -s tests` (the second needs psutil installed). Packaging is setuptools via
 `pyproject.toml`; the pip entry point is `spark-smi = spark_smi.__main__:main`.
@@ -540,12 +540,15 @@ cancels a focus that left the screen (#23).
 - Errors are swallowed broadly (bare `except Exception: pass`) by design —
   the dashboard must keep rendering with degraded data rather than crash.
 - CLI args are parsed by hand (`app.py`'s `_parse_args`), not argparse. `-n
-  <secs>` sets the refresh rate end-to-end: it's the `rate` argument passed
-  to `curses.wrapper(main_loop, state, rate)`, which drives the inner
-  `while time.time() - start_wait < rate` redraw-wait loop directly, and is
-  also stored on `State.rate` for the footer's `{rate:g}s` display in
-  snapshot mode. It does not affect `NetCollector`/`DiskCollector` delta
-  math, which times itself independently (see "Byte counters" above).
+  <secs>` sets the refresh rate end-to-end: `main_loop`'s `rate` argument and
+  `State.rate`. A sample is taken once per interval, counted from the last
+  sample's start (`_next_due()`); a key press redraws the held one
+  (`State.hold_samples`, live mode only, #39). It does not affect
+  `NetCollector`/`DiskCollector` delta math, which times itself (see "Byte
+  counters" above).
+- A `y/N` prompt is checked at the top of `main_loop`'s key loop
+  (`_confirm_owner()`), before the global keys: only `y` acts (#38). A new
+  page with a prompt goes in that function, never in a check further down.
 - Version lives in one place, `spark_smi/__init__.py`'s `VERSION`;
   `pyproject.toml`'s `[project] version` is kept in sync with that literal by
   hand (not dynamically read — dynamic versioning was judged not worth the
