@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.4"
+    VERSION = "5.17.5"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -437,6 +437,11 @@ class State:
         # rails and temperature sensors, keyed by a stable name.
         self.gpu_pwr_hist = {}
         self.want_long = False
+        # Live mode sets hold_samples (#39): a redraw between two ticks (a
+        # key press) shows the sample already held instead of taking one.
+        self.hold_samples = False
+        self.sampled_at = None      # time.monotonic() when the held one began
+        self._held = None
         # Big-screen layouts (#14): the `g` key's graph mode and the +/-
         # keys' history window in seconds (None: the layout's default).
         self.graphs = "auto"
@@ -523,6 +528,23 @@ class State:
         return out
 
     def sample(self):
+        """One sample. With hold_samples, at most one per refresh interval:
+        a call before the next is due gets the held one again (a copy, as
+        the renderer filters and sorts its top level)."""
+        now = time.monotonic()
+        if self.hold_samples and self._held is not None and now - self.sampled_at < self.rate:
+            return dict(self._held)
+        self.sampled_at, self._held = now, None
+        out = self._take_sample()
+        if self.hold_samples:
+            self._held = dict(out)
+        return out
+
+    def drop_held(self):
+        """The next sample() reads the hardware again (a knob was applied)."""
+        self._held = None
+
+    def _take_sample(self):
         try:
             cpu = self.cpu.sample()
         except Exception:
@@ -749,7 +771,7 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
         h, w = stdscr.getmaxyx()
     except Exception:
         return
-    if h < 8 or w < 40:
+    if h < MIN_ROWS or w < MIN_COLS:
         try:   # the last cell of a curses window cannot be written
             stdscr.addstr(0, 0, "needs 40x8 or more"[:max(0, w - 1)], colors_map.get(6, 0))
         except Exception:
@@ -1159,12 +1181,34 @@ def _help_scroll_step(curses, ch, term_h):
     }.get(ch)
 
 
+MIN_ROWS, MIN_COLS = 8, 40      # the smallest screen render_dashboard draws
+
+
+def _next_due(frame_start, sampled_at, rate, now):
+    """When the live loop draws its next frame by itself (#39): one refresh
+    interval after the held sample began, so sampling time does not stretch
+    the interval; after the frame's start on a page that took no sample.
+    Never sooner than 0.05 s from now, so keys are read however slow a
+    sample is."""
+    due = frame_start + rate
+    if sampled_at is not None and sampled_at + rate > frame_start:
+        due = sampled_at + rate
+    return max(due, now + 0.05)
+
+
+def _confirm_owner(page, in_remote, knob_ui, fab_ui, task_ui):
+    """The page's UI object whose y/N prompt is up, or None."""
+    ui = {2: None if in_remote else knob_ui, 4: fab_ui, 5: task_ui}.get(page)
+    return ui if ui is not None and ui.confirming else None
+
+
 def main_loop(stdscr, state, rate, cluster_ctx=None):
     import curses
     curses.start_color()
     curses.use_default_colors()
     curses.curs_set(0)
     stdscr.nodelay(True)
+    state.hold_samples = True
 
     colors = _init_curses_colors(curses)
 
@@ -1252,6 +1296,7 @@ def main_loop(stdscr, state, rate, cluster_ctx=None):
         # the same reason (belt and suspenders: the key handler can't apply
         # a knob that was never focused because its registry never built).
         in_remote = bool(cluster_ui and cluster_ui.drilldown)
+        frame_start = time.monotonic()
         try:
             stdscr.erase()
             h, w = stdscr.getmaxyx()
@@ -1278,9 +1323,37 @@ def main_loop(stdscr, state, rate, cluster_ctx=None):
                 theme_toast_text = f"save failed: {getattr(e, 'strerror', None) or e}"
             theme_toast_ticks = THEME_TOAST_TICKS
 
-        start_wait = time.time()
-        while time.time() - start_wait < rate:
+        due = _next_due(frame_start, state.sampled_at, rate, time.monotonic())
+        while time.monotonic() < due:
             ch = stdscr.getch()
+            # Nothing is drawn on a screen this small, so no key may act on
+            # what it would have shown; q still quits.
+            if (h < MIN_ROWS or w < MIN_COLS) and ch not in (-1, ord('q'), curses.KEY_RESIZE):
+                continue
+            # A y/N prompt comes before every other key, the global ones
+            # included (#38): 'y' acts, anything else (q, a page key, a
+            # resize) only cancels.
+            armed = None if show_help else _confirm_owner(state.page, in_remote, knob_ui, fab_ui, task_ui)
+            if armed is not None:
+                if ch == -1:
+                    time.sleep(0.02)
+                    continue
+                if ch not in (ord('y'), ord('Y')):
+                    armed.cancel()
+                    if ch == curses.KEY_RESIZE:
+                        stdscr.clear()
+                elif armed is knob_ui:
+                    knob_ui.confirm_yes(knob_ui.last_registry)
+                    state.drop_held()       # show what the hardware says now
+                elif armed is fab_ui:
+                    spec = fab_ui.confirm_yes()
+                    if spec:
+                        fab_engine.start(spec["mode"], spec["duration"], fab_ui.nodes,
+                                         src=spec["src"], dst=spec["dst"],
+                                         progress_cb=fab_ui.on_progress, done_cb=fab_ui.finish)
+                else:
+                    task_ui.confirm_yes()
+                break
             # Help overlay swallows every key while shown -- "dismissed by
             # any key" takes priority over what that key would otherwise do
             # (e.g. 'q' while help is up closes help, it doesn't quit).
@@ -1344,16 +1417,8 @@ def main_loop(stdscr, state, rate, cluster_ctx=None):
                     task_ui.cancel()
                     stdscr.clear()
                 break
-            # Page 5 keys. Confirm swallows everything first ('y' acts,
-            # anything else cancels) -- the same rule knobs and fabtest use.
-            if state.page == 5 and task_ui.confirming:
-                if ch != -1:
-                    if ch in (ord('y'), ord('Y')):
-                        task_ui.confirm_yes()
-                    else:
-                        task_ui.cancel()
-                    break
-            elif state.page == 5 and ch == curses.KEY_UP:
+            # Page 5 keys.
+            if state.page == 5 and ch == curses.KEY_UP:
                 task_ui.move(-1)
                 break
             elif state.page == 5 and ch == curses.KEY_DOWN:
@@ -1432,23 +1497,8 @@ def main_loop(stdscr, state, rate, cluster_ctx=None):
                         stdscr.clear()
                     break
             # Phase 7 (--cluster with 2+ members only): page 4's own key
-            # bindings. Mirrors knobs.KnobUI's "confirming swallows every
-            # key -- 'y' applies, anything else cancels" convention: the
-            # confirming check comes FIRST so a stray keypress while a
-            # confirm prompt is up can never fall through to (say) 'm'
-            # silently changing the mode out from under an armed prompt.
-            if state.page == 4 and cluster_ctx and fab_ui.confirming:
-                if ch != -1:
-                    if ch in (ord('y'), ord('Y')):
-                        spec = fab_ui.confirm_yes()
-                        if spec:
-                            fab_engine.start(spec["mode"], spec["duration"], fab_ui.nodes,
-                                              src=spec["src"], dst=spec["dst"],
-                                              progress_cb=fab_ui.on_progress, done_cb=fab_ui.finish)
-                    else:
-                        fab_ui.cancel()
-                    break
-            elif state.page == 4 and cluster_ctx and ch == ord(' '):
+            # bindings.
+            if state.page == 4 and cluster_ctx and ch == ord(' '):
                 # space: running -> stop immediately (no confirm -- abort is
                 # always one keypress); idle -> arm a y/N confirm, warning
                 # about any node with an active GPU job.
@@ -1568,19 +1618,8 @@ def main_loop(stdscr, state, rate, cluster_ctx=None):
             # registry render_dashboard cached on knob_ui THIS tick --
             # nothing here writes hardware directly, and 'y' only reaches
             # apply_knob() through KnobUI.confirm_yes() after an explicit
-            # confirm prompt. The "confirming" check comes FIRST and
-            # consumes every key while a confirm is armed ('y' applies,
-            # anything else -- including Esc, or wandering into another
-            # knob's key -- cancels), per spec: "y executes, anything else
-            # cancels" must hold for every key, not just the ones below.
-            if state.page == 2 and not in_remote and knob_ui.confirming:
-                if ch != -1:
-                    if ch in (ord('y'), ord('Y')):
-                        knob_ui.confirm_yes(knob_ui.last_registry)
-                    else:
-                        knob_ui.cancel()
-                    break
-            elif state.page == 2 and not in_remote and ch == 9:  # Tab
+            # confirm prompt (handled at the top of this loop).
+            if state.page == 2 and not in_remote and ch == 9:  # Tab
                 knob_ui.select_next_gpu(knob_ui.n_gpus)
                 break
             elif state.page == 2 and not in_remote and ch in (ord('P'), ord('p')):

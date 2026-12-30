@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.17.5] — 2026-12-30
+
+### Fixed
+
+- **At a `y/N` prompt, every key but `y` cancels.** On page 2, `n` and the
+  other keys that work on every page left the prompt armed, so a later `y`
+  could still change a power limit or clock. On pages 4 and 5 this was true of
+  `?` and the page keys. `q` at a prompt now cancels it instead of quitting.
+  (#38)
+- **Key presses no longer disturb the charts.** Each one took an extra
+  sample, which squeezed the time axis and made readings jump. (#39)
+- **The refresh interval is exact.** `-n 1` took about 1.25 seconds on a DGX
+  Spark, because reading the sensors came on top of the wait. (#39)
+- On a terminal too small to draw, only `q` works, so no key acts unseen.
+
+**Config changes:** Nothing to do.
+
 ## [5.17.4] — 2026-12-30
 
 ### Fixed
@@ -1021,6 +1038,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.17.5]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.5
 [5.17.4]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.4
 [5.17.3]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.3
 [5.17.2]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.2
