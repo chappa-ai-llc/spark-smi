@@ -205,6 +205,9 @@ spark_smi/
                   vouch for others. PARTIAL_CHAIN lets a CA-signed leaf
                   work. Counts even beside $SPARK_SMI_TLS_CA_FILE. Never ca.crt:
                   ensure_ca() refuses a ca.crt without its key.
+                  A node's own certificate there (hand setup before
+                  5.16) is no CA: agenttls.move_node_certs() pins it in
+                  trusted.crt first (#45).
                   agentsetup.offer_trust() calls it after --token-from.
   metrics.py      Prometheus text of a wire payload (render()): --metrics
                   and --serve's GET /metrics (cluster._SampleCache.metrics);

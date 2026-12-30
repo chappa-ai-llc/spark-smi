@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.19.0-blue)
+![Version](https://img.shields.io/badge/version-5.19.1-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.0/spark-smi_5.19.0_all.deb
-sudo apt install ./spark-smi_5.19.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.1/spark-smi_5.19.1_all.deb
+sudo apt install ./spark-smi_5.19.1_all.deb
 spark-smi -l
 ```
 
@@ -972,7 +972,9 @@ spark-smi -l --page 3 --cluster node-1,node-2      # then watch them all
   afterwards, and give Prometheus `scheme: https` and `ca.crt`. A viewer on
   a machine without an agent needs the token and `ca.crt` copied to its
   `~/.config/spark-smi`. If you already gave the agent TLS by hand, `--tls`
-  says so and leaves it alone.
+  says so and leaves it alone. If your `ca.crt` is another node's own
+  certificate, as earlier hand setups left it, `--tls` moves it to
+  `trusted.crt` and `--cluster` keeps trusting that node on port 8817.
 - **From pip, pipx or a venv** the service runs its own root-owned copy of
   spark-smi in `/usr/local/lib/spark-smi`, because it cannot read your home
   folder. After an upgrade, run `spark-smi --setup-agent` again to update it.
@@ -1454,8 +1456,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.0/spark-smi_5.19.0_all.deb
-sudo apt install ./spark-smi_5.19.0_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.1/spark-smi_5.19.1_all.deb
+sudo apt install ./spark-smi_5.19.1_all.deb
 spark-smi -l
 ```
 

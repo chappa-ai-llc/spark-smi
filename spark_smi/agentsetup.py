@@ -368,6 +368,9 @@ def setup(token_from=None, yes=False, tls=False, share=None):
         print(f"  - TLS: a key and certificate in {AGENT_PEM}, signed by {signer}")
         if token_from is None and not agenttls.has_ca():
             print(f"  - that CA, new, in {agenttls.folder()}; keep ca.key private")
+        if agenttls.node_certs():
+            print(f"  - the node certificate in {cluster.default_ca_file()} moved to "
+                  f"{cluster.default_trusted_file()}, still trusted")
         if token_from is not None and agenttls.has_ca():
             print(f"  - this node's own CA is set aside (kept as .old): nodes it signed must be set up "
                   f"again with --token-from {token_from}")
@@ -387,6 +390,9 @@ def setup(token_from=None, yes=False, tls=False, share=None):
             text, ca, pem = agenttls.request(token_from)
             copied = clean_token(text, f"~/.config/spark-smi/token on {token_from}")
         else:
+            note = agenttls.move_node_certs()
+            if note:
+                print(note)
             agenttls.ensure_ca()
             pem = agenttls.request()[2]
     elif token_from is not None:
@@ -429,9 +435,9 @@ def setup(token_from=None, yes=False, tls=False, share=None):
     if note:
         print(note)
     if ca:
-        note = agenttls.save_ca(ca)
-        if note:
-            print(note)
+        for note in (agenttls.move_node_certs(), agenttls.save_ca(ca)):
+            if note:
+                print(note)
     if wait_answer(tls=bool(pem)):
         print(f"The agent is running and answers on port {cluster.DEFAULT_PORT}" + (" over HTTPS." if pem else "."))
     elif _active() and dropins:

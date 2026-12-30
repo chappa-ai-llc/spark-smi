@@ -185,6 +185,56 @@ class TlsFlow(base.FlowCase):
             self.assertEqual(f.read(), key)
         self.assertFalse(t.has_ca())
 
+    def old_viewer_file(self, san="DNS:localhost,DNS:node-9,IP:192.0.2.9"):
+        """ca.crt as hand setup left it before --trust: node-9's own
+        self-signed certificate. Returns key + certificate."""
+        key, crt = (os.path.join(self.home.name, n) for n in ("n9.key", "n9.crt"))
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                        "-days", "30", "-subj", "/CN=node-9", "-keyout", key, "-out", crt]
+                       + (["-addext", "subjectAltName=" + san] if san else []), check=True, capture_output=True)
+        with open(crt, "rb") as c, open(key, "rb") as k:
+            cert, private = c.read(), k.read()
+        t.write_private(cluster.default_ca_file(), cert)
+        return private + cert
+
+    def test_a_node_certificate_in_ca_crt_moves_and_stays_trusted(self):
+        for far in (False, True):       # as the first node, and with --token-from
+            with self.subTest(token_from=far):
+                pem = self.old_viewer_file().decode()
+                args = ["--setup-agent", "--tls", "-y"]
+                if far:
+                    os.unlink(cluster.default_trusted_file())
+                    os.unlink(os.path.join(self.conf, "ca.key"))
+                    self.make_far()
+                    args += ["--token-from", "node-1"]
+                code, out, err = self.go(args, ssh=self.far_ssh)
+                self.assertEqual(code, 0, err)
+                self.assertIn("still trusted", out)
+                kept = dict(cluster.read_trusted())
+                self.assertEqual(sorted(kept), ["192.0.2.9:8817", "localhost:8817", "node-9:8817"])
+                self.assertIn(kept["node-9:8817"], pem)
+                self.assertTrue(os.path.exists(cluster.default_ca_file() + ".old"))
+                self.assertEqual(t.has_ca(), not far)
+                with open(cluster.default_ca_file()) as f:
+                    self.assertNotIn(kept["node-9:8817"], f.read())
+
+    def test_a_trust_already_kept_is_not_replaced(self):
+        self.old_viewer_file()
+        t.write_private(cluster.default_trusted_file(),
+                        b"# node-9:8817\n-----BEGIN CERTIFICATE-----\nnewer\n-----END CERTIFICATE-----\n")
+        self.assertIn("node", t.move_node_certs())
+        self.assertIn("newer", dict(cluster.read_trusted())["node-9:8817"])
+        self.assertIsNone(t.move_node_certs())
+
+    def test_a_hand_made_ca_is_left_alone(self):
+        self.old_viewer_file(san=None)
+        self.assertEqual(t.node_certs(), [])
+        code, _, err = self.go(["--setup-agent", "--tls", "-y"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("move it away", err)
+        self.assertFalse(os.path.exists(cluster.default_trusted_file()))
+        self.assertTrue(os.path.exists(cluster.default_ca_file()))
+
     def test_remove_takes_the_key_and_dropin(self):
         os.makedirs(self.dropins)
         open(os.path.join(self.dropins, a.TLS_DROPIN_NAME), "w").close()
