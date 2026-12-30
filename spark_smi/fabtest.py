@@ -67,12 +67,8 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 _KILL_PATTERNS = ("ib_write_bw", "ib_write_lat", "iperf3")
 
 
-def _local_name():
-    return cluster.local_hostname()
-
-
 def _is_local(host):
-    return bool(host) and host.split(".")[0] == _local_name()
+    return cluster.is_this_machine(host)
 
 
 # =========================================================================

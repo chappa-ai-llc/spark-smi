@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.17.1] — 2026-12-30
+
+### Fixed
+
+- **A node listed by its own address no longer appears twice.** With
+  `--cluster` naming the machine you are on by IP address, page 5 showed its
+  GPUs once as local and once as another node's. It now counts as this
+  machine on every cluster page, and fabric tests run its side directly
+  instead of over ssh. (#34)
+
+**Config changes:** Nothing to do.
+
 ## [5.17.0] — 2026-12-26
 
 ### Added
@@ -974,6 +986,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.17.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.1
 [5.17.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.0
 [5.16.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.16.0
 [5.15.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.15.0
