@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.19.0] — 2026-12-30
+
+### Added
+
+- **Fan speeds on the cluster page.** Page 3 shows each node's fans beside its
+  temperature: in the CPU rows, and in each node's title on a big screen. A
+  narrower terminal shows the fastest fan only, and below about 115 columns
+  none. More than 8 nodes at normal size show no fans. (#44)
+
+**Config changes:** Nothing to do. A node shows its fans once its agent is
+5.18 or later.
+
 ## [5.18.1] — 2026-12-30
 
 ### Fixed
@@ -1071,6 +1083,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.19.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.19.0
 [5.18.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.1
 [5.18.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.0
 [5.17.5]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.5

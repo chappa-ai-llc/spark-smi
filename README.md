@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.18.1-blue)
+![Version](https://img.shields.io/badge/version-5.19.0-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.1/spark-smi_5.18.1_all.deb
-sudo apt install ./spark-smi_5.18.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.0/spark-smi_5.19.0_all.deb
+sudo apt install ./spark-smi_5.19.0_all.deb
 spark-smi -l
 ```
 
@@ -361,7 +361,8 @@ rendering path changed, only what the probe returned.
 The DGX Spark's own two fans are read from the kernel instead: its
 `acpi_fan` driver reports their speed in rpm, without root. Page 1 shows them
 in the CPU title when it has room (not at 80 columns), page 2 in THERMALS and
-on the GB10's panel. Fans on other
+on the GB10's panel, and page 3 beside each node's temperature (from about
+115 columns, up to 8 nodes or on a big screen). Fans on other
 machines' board sensor chips show the same way, once they have turned. A
 kernel or firmware that does not report them shows no fan.
 
@@ -1453,8 +1454,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.18.1/spark-smi_5.18.1_all.deb
-sudo apt install ./spark-smi_5.18.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.0/spark-smi_5.19.0_all.deb
+sudo apt install ./spark-smi_5.19.0_all.deb
 spark-smi -l
 ```
 
@@ -1690,7 +1691,7 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 - [X] **Grafana dashboard** — `spark-smi-grafana.json` on every release: imports on any Grafana with a Prometheus data source (5.11)
 - [X] **TLS for the agent** — `--serve` over HTTPS, `https://` cluster entries with the certificate always checked, post-quantum key exchange where OpenSSL has it (5.12)
 - [X] **One-command agent setup** — `--setup-agent` installs the agent as a service, with `--tls` for encryption and `--share-tasks` for page 5; `--trust` accepts a node's own certificate (5.14–5.17)
-- [X] **DGX Spark fan speeds** — a goal since launch: both fans in rpm on pages 1 and 2 and in every export, read from the kernel without root (5.18)
+- [X] **DGX Spark fan speeds** — a goal since launch: both fans in rpm on pages 1 and 2 and in every export, read from the kernel without root (5.18); on page 3 for every node (5.19)
 
 ---
 
