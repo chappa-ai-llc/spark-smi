@@ -33,7 +33,7 @@ from . import term
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.3"
+    VERSION = "5.17.4"
 DEFAULT_REFRESH_RATE = 1.0
 HIST_LEN = 60
 # Local history kept for the big-screen layouts (#14): up to an hour at 1 s.
@@ -750,6 +750,10 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
     except Exception:
         return
     if h < 8 or w < 40:
+        try:   # the last cell of a curses window cannot be written
+            stdscr.addstr(0, 0, "needs 40x8 or more"[:max(0, w - 1)], colors_map.get(6, 0))
+        except Exception:
+            pass
         return
     state.want_long = True
     tier = pages.tier_for_width(w)
@@ -785,7 +789,7 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
             except Exception:
                 built = []
         try:
-            panels.render(stdscr, built, colors_map)
+            panels.render(stdscr, pages.name_open_pages(built, has_cluster, has_perf), colors_map)
         except Exception:
             pass
         return
@@ -846,7 +850,7 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
             except Exception:
                 pass
         try:
-            panels.render(stdscr, built, colors_map)
+            panels.render(stdscr, pages.name_open_pages(built, has_cluster, has_perf), colors_map)
         except Exception:
             pass
         return
@@ -908,7 +912,7 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
             except Exception:
                 pass
         try:
-            panels.render(stdscr, built, colors_map)
+            panels.render(stdscr, pages.name_open_pages(built, has_cluster, has_perf), colors_map)
         except Exception:
             pass
         return
@@ -992,7 +996,7 @@ def render_dashboard(stdscr, colors_map, state, active_nics_only=False, height_h
             pass
 
     try:
-        panels.render(stdscr, built, colors_map)
+        panels.render(stdscr, pages.name_open_pages(built, has_cluster, has_perf), colors_map)
     except Exception:
         pass
 

@@ -493,6 +493,14 @@ def fmt_mem(bytes_val):
     except Exception:
         return "N/A"
 
+def gigs(bytes_val):
+    """Bytes as a number of GiB, or of GB after `u`: every size the pages
+    print in a short form goes through here, so one unit rules them all."""
+    return bytes_val / (1000.0 if USE_DECIMAL_UNITS else 1024.0) ** 3
+
+def gig_unit():
+    return "GB" if USE_DECIMAL_UNITS else "GiB"
+
 def fmt_disk_size(bytes_val):
     """Compact single-letter capacity for the STORAGE panel's model column
     ("3.73T", "465.7G") -- unlike fmt_mem's "121.7 GiB" this drops the space

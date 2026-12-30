@@ -11,6 +11,7 @@ import time
 
 import psutil
 
+from . import cluster
 from . import panels
 from . import term
 from . import node
@@ -19,7 +20,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.17.3"
+    VERSION = "5.17.4"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -197,12 +198,24 @@ def _finish_row(f, col=2):
         segs[0] = (col, segs[0][1], segs[0][2])
     return segs
 
+def name_open_pages(built, has_cluster, has_perf):
+    """Footers of pages 1, 2 and 5 name those three; with --cluster, 3 (and 4
+    with two nodes) open too (#37)."""
+    if has_cluster:
+        text = "1-5 page" if has_perf else "1 2 3 5 page"
+        for p in built:
+            if p.kind == "plain":
+                p.rows = [([(s[0].replace("1 2 5 page", text),) + tuple(s[1:]) if isinstance(s[0], str) else s
+                            for s in segs], right) for segs, right in p.rows]
+    return built
+
+
 def _short_mem(bytes_val):
     """Ultra-compact single-letter-unit form used only in the compact-tier
     MEMORY row suffix ("68.5/121.7G", matching mock_compact) -- fmt_mem's
     normal "68.5 GiB" doesn't fit that row at 80 columns."""
     try:
-        return f"{bytes_val / (1024 ** 3):.1f}G"
+        return f"{term.gigs(bytes_val):.1f}G"
     except Exception:
         return "N/A"
 
@@ -1524,13 +1537,13 @@ def _row_state(inner, gpu, show_driver_cuda, driver, cuda):
     return f, right
 
 
-def _row_memory_unified(inner, gpu, caps, alloc_gib, swap_text):
+def _row_memory_unified(inner, gpu, caps, alloc, swap_text):
     right = [] if caps.get("fan") else [("fan: no sensor — hidden", 6)]
     f = _Flow(inner - 1 - _right_reserve(right))
     f.add(f"{'MEMORY':<11}", 3)
     f.add("unified with system", 8)
-    if alloc_gib:
-        f.try_add_multi([(" — ", 6), (f"{alloc_gib:.1f} GiB allocated", 2)])
+    if alloc:
+        f.try_add_multi([(" — ", 6), (f"{term.gigs(alloc):.1f} {term.gig_unit()} allocated", 2)])
     if swap_text:
         f.try_add_multi([("  ·  ", 6), (swap_text, 3)])
     return f, right
@@ -1613,7 +1626,7 @@ def _build_gpu_detail_panel(y, x0, width, gpu, caps, mem_state, show_driver_cuda
         swap_text = ""
         if swap is not None and getattr(swap, "total", 0) > 0:
             swap_text = f"swap {term.fmt_mem(swap.used)} / {term.fmt_mem(swap.total)}"
-        f_mem, mem_right = _row_memory_unified(inner, gpu, caps, alloc / (1024 ** 3) if alloc else 0, swap_text)
+        f_mem, mem_right = _row_memory_unified(inner, gpu, caps, alloc, swap_text)
         p.add_row(_finish_row(f_mem), right=mem_right)
     else:
         if caps.get("pcie"):
@@ -2295,10 +2308,10 @@ def _cluster_fmt_capacity(bytes_val):
         v = float(bytes_val)
     except Exception:
         return "N/A"
-    div = 1024.0 ** 4
-    if v >= div:
-        return f"{v / div:.1f} TiB"
-    return f"{v / (1024.0 ** 3):.1f} GiB"
+    g, step = term.gigs(v), 1000.0 if term.USE_DECIMAL_UNITS else 1024.0
+    if g >= step:
+        return f"{g / step:.1f} {term.gig_unit().replace('G', 'T')}"
+    return f"{g:.1f} {term.gig_unit()}"
 
 
 def _cluster_metrics(sample):
@@ -2349,6 +2362,7 @@ def _cluster_metrics(sample):
         nics = sample.get("nics") or []
         rx_sum = sum(n.get("rx_bps", 0) or 0 for n in nics)
         tx_sum = sum(n.get("tx_bps", 0) or 0 for n in nics)
+        fab = cluster.fabric_nics(nics)   # the dials' rule: no management port
 
         nic_pf = sample.get("nic_pf") or []
         cnp_sent_sum = sum((p.get("cnp_sent") or 0) for p in nic_pf)
@@ -2373,6 +2387,7 @@ def _cluster_metrics(sample):
             "gpu_alloc": gpu_alloc, "gpus": gpus,
             "gpu_util_max": gpu_util_max, "gpu_pwr_sum": gpu_pwr_sum,
             "nics": nics, "rx_sum": rx_sum, "tx_sum": tx_sum,
+            "fab_rx": sum(n.get("rx_bps", 0) or 0 for n in fab), "fab_tx": sum(n.get("tx_bps", 0) or 0 for n in fab),
             "nic_pf": nic_pf, "cnp_sent_sum": cnp_sent_sum, "cnp_handled_sum": cnp_handled_sum,
             "nic_asic_temp": sample.get("nic_asic_temp"),
             "disks": disks, "worst_disk_pct": worst_disk_pct, "hottest_disk": hottest_disk,
@@ -2570,11 +2585,11 @@ def _build_cluster_mem_section(y, x0, width, views, metrics, selected_idx, name_
             f.add(text, slot)
         f.add(rb, 10)
         f.add(f" {int(m['mem_pct']):>3}%  ", 3)
-        f.try_add(f"{m['mem_used'] / (1024 ** 3):.1f} / {m['mem_total'] / (1024 ** 3):.1f} G  ", 3)
+        f.try_add(f"{term.gigs(m['mem_used']):.1f} / {term.gigs(m['mem_total']):.1f} G  ", 3)
         if gpu_alloc > 0:
-            f.try_add(f"gpu-alloc {gpu_alloc / (1024 ** 3):.1f}G", 3)
+            f.try_add(f"gpu-alloc {term.gigs(gpu_alloc):.1f}G ", 3)
         else:
-            f.try_add("gpu-alloc —", 6)
+            f.try_add("gpu-alloc — ", 6)
         if m.get("mem_hist"):
             _cluster_graph(f, m["mem_hist"], lay)
         p.add_row(_finish_row(f, 1))
@@ -2622,7 +2637,7 @@ def _build_cluster_gpu_section(y, x0, width, views, metrics, selected_idx, name_
                 own = g.get("mem_used")
                 shown = own if isinstance(own, (int, float)) and own > 0 else 0
             if shown:
-                f.try_add(f"alloc {shown / (1024 ** 3):.1f}G  ", 3)
+                f.try_add(f"alloc {term.gigs(shown):.1f}G  ", 3)
             else:
                 f.try_add("alloc —  ", 6)
             f.try_add(f"{term.fmt_temp(g.get('temp')):<5} ", 3)
@@ -2634,8 +2649,8 @@ def _build_cluster_gpu_section(y, x0, width, views, metrics, selected_idx, name_
 
 def _build_cluster_fabric_section(y, x0, width, views, metrics, selected_idx, name_w, kind):
     inner = width - 2
-    rx_sum = sum((m or {}).get("rx_sum", 0) for m in metrics)
-    tx_sum = sum((m or {}).get("tx_sum", 0) for m in metrics)
+    rx_sum = sum((m or {}).get("fab_rx", 0) for m in metrics)
+    tx_sum = sum((m or {}).get("fab_tx", 0) for m in metrics)
     # Count models across the fleet rather than naming the first node's card:
     # a mixed cluster (ConnectX-4 here, ConnectX-7 there) was labelled with
     # whichever NIC happened to sort first, same trap the GPU title had.
@@ -2758,12 +2773,12 @@ def _build_fleet_row(f, view, m, is_selected, name_w):
     f.add(bar, slot)
     f.add(f" {int(m['gpu_util_max']):>3} ", 8)
     alloc = m.get("gpu_alloc") or 0
-    f.try_add(f"{alloc / (1024 ** 3):>6.1f}G " if alloc else f"{'—':>7} ", 3 if alloc else 6)
+    f.try_add(f"{term.gigs(alloc):>6.1f}G " if alloc else f"{'—':>7} ", 3 if alloc else 6)
     maxtemp = m.get("max_temp")
     f.try_add(f"{term.fmt_temp(maxtemp) if maxtemp is not None else 'N/A':>5} ", 5 if (maxtemp or 0) >= 80 else 3)
     f.try_add(f"{m.get('gpu_pwr_sum', 0):>4.0f}W ", 8)
-    f.try_add(f"{term.fmt_rate(m.get('rx_sum', 0), 'bit'):>9} ", 2)
-    f.try_add(f"{term.fmt_rate(m.get('tx_sum', 0), 'bit'):>9} ", 1)
+    f.try_add(f"{term.fmt_rate(m.get('fab_rx', 0), 'bit'):>9} ", 2)
+    f.try_add(f"{term.fmt_rate(m.get('fab_tx', 0), 'bit'):>9} ", 1)
     worst = m.get("worst_disk_pct", 0)
     f.try_add(f"{int(worst):>3}% ", 5 if worst >= 85 else 3)
     alerts = _cluster_alerts(view, m)
@@ -2778,8 +2793,8 @@ def _build_fleet_row(f, view, m, is_selected, name_w):
 
 def _build_fleet_panel(y, x0, width, views, metrics, selected_idx, name_w, more_above=0, more_below=0):
     inner = width - 2
-    rx_tot = sum((m or {}).get("rx_sum", 0) for m in metrics)
-    tx_tot = sum((m or {}).get("tx_sum", 0) for m in metrics)
+    rx_tot = sum((m or {}).get("fab_rx", 0) for m in metrics)
+    tx_tot = sum((m or {}).get("fab_tx", 0) for m in metrics)
     title_right = [(f"Σ▼ {term.fmt_rate(rx_tot, 'bit')} · Σ▲ {term.fmt_rate(tx_tot, 'bit')}", 3)]
     p = panels.Panel(y, x0, width, title=[("FLEET", 9), (" one row per node — auto-selected above 8 nodes", 3)],
                       title_right=title_right, kind="top")

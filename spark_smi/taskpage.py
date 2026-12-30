@@ -66,9 +66,10 @@ def _task_mem(bytes_val):
         b = float(bytes_val)
     except Exception:
         return "-"
-    if b < 1024 ** 3:
-        return f"{b / (1024 ** 2):.0f}M"
-    return f"{b / (1024 ** 3):.1f}G"
+    g = term.gigs(b)
+    if g < 1:
+        return f"{g * (1000 if term.USE_DECIMAL_UNITS else 1024):.0f}M"
+    return f"{g:.1f}G"
 
 
 def _clip_runs(runs, avail):
@@ -97,10 +98,10 @@ def _level_slot(pct):
 
 def _axis_mem(b):
     """A memory axis label that fits the 4-column label space."""
-    g = float(b) / 1024 ** 3
+    g = term.gigs(float(b))
     if g >= 1:
         return f"{g:.0f}G"
-    return f"{float(b) / 1024 ** 2:.0f}M"
+    return f"{g * (1000 if term.USE_DECIMAL_UNITS else 1024):.0f}M"
 
 
 def _samples(span, rate):
