@@ -1689,6 +1689,8 @@ all fixed in 4.0 — see the [changelog](CHANGELOG.md).
 - [X] **CSV logging** — `--csv [FILE]` writes the metrics as one row per refresh, to a file or standard output (5.10)
 - [X] **Grafana dashboard** — `spark-smi-grafana.json` on every release: imports on any Grafana with a Prometheus data source (5.11)
 - [X] **TLS for the agent** — `--serve` over HTTPS, `https://` cluster entries with the certificate always checked, post-quantum key exchange where OpenSSL has it (5.12)
+- [X] **One-command agent setup** — `--setup-agent` installs the agent as a service, with `--tls` for encryption and `--share-tasks` for page 5; `--trust` accepts a node's own certificate (5.14–5.17)
+- [X] **DGX Spark fan speeds** — a goal since launch: both fans in rpm on pages 1 and 2 and in every export, read from the kernel without root (5.18)
 
 ---
 
