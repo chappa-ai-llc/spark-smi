@@ -503,6 +503,11 @@ info is cached after first fetch to avoid shelling out every tick.
   driver — see README's "Optional: spbm driver" section) gets its labeled
   channels listed first and its power rails exposed via `sample_power()` for
   the page-2 POWER RAILS panel and `knobs.py`'s rail knobs.
+- **Fans** (`ThermalCollector.sample_fans`, #40): every hwmon `fanN_input`.
+  The Spark's two are the `acpi_fan` devices (ACPI PNP0C0B, no root), never in
+  NVML, so a GPU's `fan` cap stays about the card's own fan. `pages.fan_text()`
+  is the one wording. An input that has only read 0 is hidden unless it is
+  `acpi_fan`'s.
 - Content width is capped (`pages.content_width`, 160 at the `wide` tier) and
   centered in wider terminals.
 

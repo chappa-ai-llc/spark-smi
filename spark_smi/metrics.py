@@ -238,6 +238,14 @@ def _thermal(f, p):
               source=source, sensor=sensor)
 
 
+    seen = {}
+    for t in p.get("fans") or []:
+        source, fan = str(t.get("hwname") or ""), str(t.get("label") or "fan")
+        n = seen[(source, fan)] = seen.get((source, fan), 0) + 1
+        f.add("fan_speed_rpm", "Speed of a fan the kernel reports, in revolutions per minute.", t.get("rpm"),
+              source=source, fan=fan if n == 1 else f"{fan}#{n}")
+
+
 def _power(f, p):
     for r in p.get("power_rails") or []:
         rail = str(r.get("label") or "?")

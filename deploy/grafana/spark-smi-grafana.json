@@ -2168,14 +2168,68 @@
       }
     },
     {
+      "type": "timeseries",
+      "title": "Fan speed",
+      "description": "The machine's own fans, as the kernel reports them; a graphics card's fan is under GPUs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "(spark_smi_fan_speed_rpm{instance=~\"$instance\"}) * on(instance, job) group_left(node) spark_smi_info{instance=~\"$instance\"}",
+          "legendFormat": "{{node}} {{fan}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "rotrpm",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 37,
+      "gridPos": {
+        "x": 0,
+        "y": 117,
+        "w": 24,
+        "h": 7
+      }
+    },
+    {
       "type": "row",
       "title": "Board power (spbm)",
-      "id": 37,
+      "id": 38,
       "collapsed": false,
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 117,
+        "y": 124,
         "w": 24,
         "h": 1
       }
@@ -2258,10 +2312,10 @@
           "sort": "desc"
         }
       },
-      "id": 38,
+      "id": 39,
       "gridPos": {
         "x": 0,
-        "y": 118,
+        "y": 125,
         "w": 24,
         "h": 9
       }

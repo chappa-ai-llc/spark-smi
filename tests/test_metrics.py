@@ -45,6 +45,8 @@ def payload():
                     {"label": "temp1", "temp_c": 44.0, "kind": "hwmon", "hwname": "mlx5"},
                     {"label": "temp1", "temp_c": 45.0, "kind": "hwmon", "hwname": "mlx5"},
                     {"label": "acpitz", "temp_c": None, "kind": "thermal"}],
+        "fans": [{"label": "fan 1", "rpm": 1884, "hwname": "acpi_fan"},
+                 {"label": "fan 2", "rpm": 0, "hwname": "acpi_fan"}],
         "power_rails": [{"label": "dc_input", "watts": 48.5, "cap_w": None},
                         {"label": "pl1", "watts": 26.2, "cap_w": 140.0}],
         "tasks": {"shared": True, "roots": [{"cmd": "python secret.py --token abc"}]},
