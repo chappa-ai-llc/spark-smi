@@ -13,6 +13,7 @@ produce/consume, so a node polling itself over HTTP sees exactly the same
 shape it would have gotten from a local State.sample() call.
 """
 import hmac
+import http.client
 import http.server
 import ipaddress
 import re
@@ -28,7 +29,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from types import SimpleNamespace
 
 import psutil
@@ -40,10 +41,11 @@ from . import tasks
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.19.1"
+    VERSION = "5.19.2"
 
 DEFAULT_PORT = 8817
-POLL_TIMEOUT = 0.75          # per-member urllib timeout (spec)
+CONNECT_TIMEOUT = 2.0        # reaching an agent, TLS handshake included
+POLL_TIMEOUT = 6.0           # its answer: a sample may wait on collectors.SMI_TIMEOUT (#47)
 SSH_CONNECT_TIMEOUT = 3.0    # ssh bootstrap fallback -- much slower than HTTP
 SSH_TOTAL_TIMEOUT = 5.0
 STALE_MULTIPLIER = 3         # a member is "stale" after 3 * rate seconds
@@ -901,6 +903,8 @@ class ClusterMember:
         self.hist = NodeHistory(hist_len)
         self.scheme = None       # the scheme _poll_http found ("http"/"https")
         self.scheme_checked = False
+        self.poll = None         # the running or last poll's Future (ClusterAggregator._submit)
+        self.took = 0.0          # seconds the last good poll needed
         self._lock = threading.Lock()
 
     def snapshot(self):
@@ -1055,18 +1059,55 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _TwoLimits:
+    """Connects within CONNECT_TIMEOUT, then waits the request's own timeout
+    for the answer: a node that is off is known soon, and a slow sample
+    still arrives (#47)."""
+
+    def connect(self):
+        answer = self.timeout
+        self.timeout = min(answer, CONNECT_TIMEOUT)
+        try:
+            super().connect()
+        finally:
+            self.timeout = answer
+        self.sock.settimeout(answer)
+
+
+class _HTTPConnection(_TwoLimits, http.client.HTTPConnection):
+    pass
+
+
+class _HTTPSConnection(_TwoLimits, http.client.HTTPSConnection):
+    pass
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HTTPConnection, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, context):
+        super().__init__(context=context)
+        self._ctx = context
+
+    def https_open(self, req):
+        return self.do_open(_HTTPSConnection, req, context=self._ctx)
+
+
 def _opener(tls_context=None):
     """urllib opener for agent polls: no redirects, and https:// checked
     against `tls_context` (client_tls_context()) when given."""
-    handlers = [_NoRedirect()]
+    handlers = [_NoRedirect(), _HTTPHandler()]
     if tls_context is not None:
-        handlers.append(urllib.request.HTTPSHandler(context=tls_context))
+        handlers.append(_HTTPSHandler(tls_context))
     return urllib.request.build_opener(*handlers)
 
 
 def _healthz(opener, scheme, host, port):
     with opener.open(urllib.request.Request(f"{scheme}://{host}:{port}/healthz"),
-                     timeout=POLL_TIMEOUT) as resp:
+                     timeout=CONNECT_TIMEOUT) as resp:
         resp.read()
 
 
@@ -1173,11 +1214,14 @@ def _poll_local(member, local_state):
 
 
 class ClusterAggregator:
-    """Owns the member list and a background thread pool that polls every
-    non-local member once per tick (`rate` seconds). The render thread only
+    """Owns the member list and a background thread that polls every member
+    once per tick (`rate` seconds), each in a thread of its own, unless its
+    last poll still runs: a slow member never holds back the others (#47).
+    The render thread only
     ever calls get_views() -- it never blocks on the network; it draws
     whatever's freshest and marks a member stale once its last_ok_ts is more
-    than STALE_MULTIPLIER * rate seconds old (or it's never answered)."""
+    than STALE_MULTIPLIER * rate seconds old, or that many of its own polls
+    when those take longer (or it's never answered)."""
 
     def __init__(self, entries, local_state, rate=1.0, token=None, tls_context=None, pinned=None):
         # pinned: pinned_contexts(), the members with a certificate of their own
@@ -1187,19 +1231,43 @@ class ClusterAggregator:
         self._pinned = {mark: _opener(ctx) for mark, ctx in (pinned or {}).items()}
         self.local_state = local_state
         self.members = [ClusterMember(e, is_local=is_this_machine(e["host"])) for e in entries]
-        self._pool = ThreadPoolExecutor(max_workers=max(1, min(16, len(self.members) or 1)))
         self._stop = threading.Event()
         self._thread = None
 
-    def _submit(self, m):
+    def _poll(self, m):
         if m.is_local:
-            return self._pool.submit(_poll_local, m, self.local_state)
-        if m.entry["kind"] == "ssh":
-            return self._pool.submit(_poll_ssh, m)
-        return self._pool.submit(_poll_http, m, self.token,
-                                 self._pinned.get(trust_mark(m.entry["host"], m.entry["port"]), self._opener))
+            _poll_local(m, self.local_state)
+        elif m.entry["kind"] == "ssh":
+            _poll_ssh(m)
+        else:
+            _poll_http(m, self.token,
+                       self._pinned.get(trust_mark(m.entry["host"], m.entry["port"]), self._opener))
 
-    def poll_once_sync(self, budget=2.0):
+    def _submit(self, m):
+        """Starts a poll of `m`, or returns the one still running. Daemon
+        threads, so quitting never waits for a node."""
+        if m.poll is not None and not m.poll.done():
+            return m.poll
+        done = m.poll = Future()
+
+        def run():
+            t0 = time.monotonic()
+            try:
+                self._poll(m)
+            except Exception as e:
+                m.set_err(_short_error(e))
+            finally:
+                if m.error is None:   # a failed poll says nothing of its pace
+                    m.took = time.monotonic() - t0
+                done.set_result(None)
+
+        try:
+            threading.Thread(target=run, daemon=True, name="spark-smi-poll").start()
+        except RuntimeError:   # no thread to be had: the next tick tries again
+            done.set_result(None)
+        return done
+
+    def poll_once_sync(self, budget=CONNECT_TIMEOUT + POLL_TIMEOUT):
         """One blocking round, every member polled concurrently, capped at
         `budget` seconds total -- used by snapshot mode's `--page 3`."""
         futures = [self._submit(m) for m in self.members]
@@ -1223,10 +1291,6 @@ class ClusterAggregator:
 
     def stop(self):
         self._stop.set()
-        try:
-            self._pool.shutdown(wait=False, cancel_futures=True)
-        except TypeError:
-            self._pool.shutdown(wait=False)
 
     def get_views(self):
         """[{name, sample, last_ok_ts, error, stale, is_local,
@@ -1237,7 +1301,7 @@ class ClusterAggregator:
         out = []
         for m in self.members:
             sample, last_ok, err, last_seen = m.snapshot()
-            stale = (sample is None) or ((now - last_ok) > (STALE_MULTIPLIER * self.rate))
+            stale = (sample is None) or ((now - last_ok) > (STALE_MULTIPLIER * max(self.rate, m.took)))
             # Display name: prefer the node's own short hostname from its
             # payload over the connection string ("node-2", not the
             # "node-2.example.com" the cluster list happened to use)

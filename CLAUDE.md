@@ -151,7 +151,10 @@ spark_smi/
                   HTTP agent (GET /sample, GET /metrics, GET /healthz,
                   optional token from read_token(): $SPARK_SMI_TOKEN_FILE,
                   else $SPARK_SMI_TOKEN; X-Spark-Token or Bearer), and ClusterAggregator — a background
-                  poller the render loop never blocks on. TLS (#25):
+                  poller the render loop never blocks on: one daemon thread
+                  per member and never two polls of one at once;
+                  CONNECT_TIMEOUT to reach it, POLL_TIMEOUT for the
+                  answer (#47). TLS (#25):
                   read_tls() ($SPARK_SMI_TLS_CERT_FILE + _KEY_FILE ->
                   ServerTLS, re-read on mtime change); the handler's
                   setup() wraps the socket and shakes hands (never the
@@ -455,7 +458,10 @@ info is cached after first fetch to avoid shelling out every tick.
   device IDs (`PCI_VENDOR_NAMES`, then `/usr/share/hwdata/pci.ids` via
   `_pci_ids_lookup`), then the kernel driver name (`NIC_DRIVER_NAMES`, kept
   ≤7 chars so labels fit the cell) as a last resort; carrier state drives
-  "Link Down". The `n` key filters to connected NICs; the `s` key
+  "Link Down". A link that is up with no speed to report (Wi-Fi, most virtual
+  cards) has `speed_mbit` 0 and `rx_pct`/`tx_pct` None: draw rates, no
+  percentage (#46). With no physical NIC at all (a container) the virtual
+  ones are listed, `caps["net"]["virtual"]`. The `n` key filters to connected NICs; the `s` key
   (page 1 only, `build_page1`'s `sort_nics` param) reorders rows by
   `max(rx_bps, tx_bps)` descending, recomputed fresh every frame, toggling
   back to detection order.

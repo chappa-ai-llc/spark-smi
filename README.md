@@ -2,7 +2,7 @@
 
 > A terminal-based system monitor (TUI) built for **NVIDIA Grace Blackwell (GB10)** and hybrid ARM architectures — because `nvidia-smi` alone doesn't tell the full story.
 
-![Version](https://img.shields.io/badge/version-5.19.1-blue)
+![Version](https://img.shields.io/badge/version-5.19.2-blue)
 ![Python](https://img.shields.io/badge/python-3.8%2B-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20aarch64-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -13,8 +13,8 @@
 **Install on a DGX Spark** (or any Ubuntu/Debian), no pip needed:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.1/spark-smi_5.19.1_all.deb
-sudo apt install ./spark-smi_5.19.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.2/spark-smi_5.19.2_all.deb
+sudo apt install ./spark-smi_5.19.2_all.deb
 spark-smi -l
 ```
 
@@ -750,7 +750,7 @@ spark-smi --cluster node-1,node-2 --page 3            # one-shot snapshot (2s po
   the map, a chart column per node and a GPU heat grid, with up to an hour
   of history kept by the viewer (see "Big screens" above).
 - A node that stops answering is marked stale (dim "unreachable Ns" row with
-  its last-seen values) after 3× the poll interval — the render loop never
+  its last-seen values) after 3× the poll interval (or three of its own polls, if slower) — the render loop never
   blocks on the network; it always draws whatever the background poller last
   collected.
 - A node that cannot be reached says why, with a line on what to do:
@@ -1456,8 +1456,8 @@ Each release attaches `spark-smi_<version>_all.deb` to its
 It needs no pip and works for every user on the machine:
 
 ```bash
-curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.1/spark-smi_5.19.1_all.deb
-sudo apt install ./spark-smi_5.19.1_all.deb
+curl -LO https://github.com/chappa-ai-llc/spark-smi/releases/download/v5.19.2/spark-smi_5.19.2_all.deb
+sudo apt install ./spark-smi_5.19.2_all.deb
 spark-smi -l
 ```
 

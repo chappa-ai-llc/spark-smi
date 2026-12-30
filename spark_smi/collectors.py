@@ -380,7 +380,7 @@ _CACHED_GPU_STATIC = {}
 
 def _nvidia_smi_full_query(idx):
     try:
-        res = subprocess.run(["nvidia-smi", "-q", f"-i={idx}"], capture_output=True, text=True, timeout=2)
+        res = subprocess.run(["nvidia-smi", "-q", f"-i={idx}"], capture_output=True, text=True, timeout=SMI_TIMEOUT)
         if res.returncode == 0:
             return res.stdout
     except Exception:
@@ -617,7 +617,7 @@ def get_driver_info_safe():
         except Exception:
             pass
     try:
-        res = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=3)
+        res = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=SMI_TIMEOUT)
         if res.returncode == 0:
             d = re.search(r"Driver Version:\s*([\d\.]+)", res.stdout)
             c = re.search(r"CUDA Version:\s*([\d\.]+)", res.stdout)
@@ -1151,6 +1151,7 @@ class NetCollector:
     elsewhere in this module."""
 
     def __init__(self):
+        self.virtual = False   # set by _detect_interfaces()
         self.interfaces = self._detect_interfaces()
         self._rdma_dev_map = {}  # iface -> (ib_device_name, port_str), filled by _map_rdma_counters
         self.rdma_counters = self._map_rdma_counters()
@@ -1177,6 +1178,7 @@ class NetCollector:
         # "port_counting": every RDMA-backed port has MAC counters, so every
         # rate includes RDMA and kernel traffic, mixed or not.
         self.caps = {"rdma": bool(self.rdma_counters), "interfaces": len(self.interfaces),
+                     "virtual": self.virtual,
                      "pf_detail": bool(self._rdma_dev_map), "rdma_counting": False,
                      "port_counting": bool(self.rdma_counters) and all(
                          self._unit[n] in self.port_readers for n in self.rdma_counters)}
@@ -1218,13 +1220,18 @@ class NetCollector:
 
     def _detect_interfaces(self):
         """Physical NICs only: on Linux, anything in /sys/class/net with a
-        backing device (skips lo, veth, bridges, tunnels). Elsewhere, fall
-        back to psutil minus the obvious virtual names."""
+        backing device (skips lo, veth, bridges, tunnels). A container has
+        none, only virtual ones that carry its traffic: those are listed then
+        (`virtual`, #46). Elsewhere, fall back to psutil minus the obvious
+        virtual names."""
         sys_net = "/sys/class/net"
         try:
             if os.path.isdir(sys_net):
-                return [n for n in sorted(os.listdir(sys_net), key=str.lower)
-                        if os.path.exists(os.path.join(sys_net, n, "device"))]
+                found = [n for n in sorted(os.listdir(sys_net), key=str.lower)
+                         if os.path.exists(os.path.join(sys_net, n, "device"))]
+                if found:
+                    return found
+                self.virtual = True
             stats = psutil.net_if_stats()
             return [n for n in sorted(stats, key=str.lower)
                     if not n.lower().startswith(("lo", "veth", "docker", "br-", "virbr", "tun", "tap"))]
@@ -1473,7 +1480,7 @@ class NetCollector:
 
     @staticmethod
     def _fmt_speed(mbit):
-        return f"{mbit // 1000}G" if mbit >= 1000 else f"{mbit}M"
+        return f"{mbit / 1000:g}G" if mbit >= 1000 else f"{mbit}M"
 
     def _speed_label(self, speeds):
         """'200G' for one port, '2x200G' when a physical NIC exposes several
@@ -1531,12 +1538,19 @@ class NetCollector:
             # capacity is the port itself, not the sum across PFs
             shared_port = g["port"] is not None and len(live) > 1
             total_mbit = max(speeds) if shared_port else sum(speeds)
-            if not up or total_mbit == 0:
+            if not up:
                 nics.append({**base, "up": False, "speed_mbit": 0, "speed_str": "down",
                              "rx_bps": 0, "tx_bps": 0, "rx_pct": 0, "tx_pct": 0,
                              "down_reason": "no carrier", "label": "Link Down"})
                 continue
             group_rx, group_tx = self._combine(live, self._unit, rate, port_rate)
+            if not total_mbit:
+                # Wi-Fi and most virtual cards are up with no speed to report:
+                # rates without a percentage (#46)
+                nics.append({**base, "up": True, "speed_mbit": 0, "speed_str": "up",
+                             "rx_bps": group_rx, "tx_bps": group_tx, "rx_pct": None, "tx_pct": None,
+                             "label": f"{base['hw_label']} up".strip()})
+                continue
             rx_pct = (group_rx / (total_mbit * 1_000_000)) * 100
             tx_pct = (group_tx / (total_mbit * 1_000_000)) * 100
             if shared_port:
@@ -1643,10 +1657,10 @@ class NetCollector:
             phys = self._phys_port_key(iface)
             port_name = phys[1] if phys else "-"
             speed_mbit = self.get_interface_speed(iface)
-            up = self._carrier_up(iface) and speed_mbit > 0
+            up = self._carrier_up(iface)
             rows.append({
                 "port": port_name, "rdma_dev": ib, "netdev": iface,
-                "up": up, "speed_str": self._fmt_speed(speed_mbit) if speed_mbit else "down",
+                "up": up, "speed_str": "down" if not up else self._fmt_speed(speed_mbit) if speed_mbit else "up",
                 # raw negotiated speed too: page 4 scales its bandwidth chart
                 # off real link capacity instead of assuming one NIC model
                 "speed_mbit": speed_mbit,
@@ -1905,6 +1919,9 @@ class PcieCollector:
             width_cur = _pcie_width_from_text(_read_text(f"{dpath}/current_link_width"))
             gen_max = _pcie_gen_from_speed_text(_read_text(f"{dpath}/max_link_speed"))
             width_max = _pcie_width_from_text(_read_text(f"{dpath}/max_link_width"))
+
+            if gen_cur is None and width_cur is None and gen_max is None and width_max is None:
+                continue   # a virtual or built-in device: no link, no row (#48)
 
             gen_max_parent = width_max_parent = None
             parent_dir = d.get("parent_dir")

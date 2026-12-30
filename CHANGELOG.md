@@ -6,9 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.19.2] — 2026-12-30
+
+### Fixed
+
+- **Wi-Fi and virtual machines' network cards no longer read as down.** A link
+  that is up but reports no speed showed "down" and hid its traffic. It now
+  shows its rates, without a percentage. (#46)
+- **A slow node shows up on the cluster page.** The viewer waited 0.75 s for a
+  node's sample, so a busy node could read "timeout" for ever. It now waits up
+  to 6 s, a node that is off is still known in 2 s, and one slow node no
+  longer holds back the others. (#47)
+- A 2.5 Gbit/s network card is labelled 2.5G, not 2G. (#46)
+- In a container, page 1 lists the virtual network interface instead of
+  "no network interfaces detected". (#46)
+- PCIE LINKS lists only devices that have a link, and says "not reported"
+  rather than "ok" for a link that cannot be read. (#48)
+- Panel titles no longer repeat a word ("CPU CPU Cores"), and a slow
+  `nvidia-smi` no longer leaves the driver version unknown. (#48)
+
 ### Changed
 
 - The package's contact address is now support@chappa.ai.
+
+**Config changes:** Nothing to do.
 
 ## [5.19.1] — 2026-12-30
 
@@ -1099,6 +1120,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.19.2]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.19.2
 [5.19.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.19.1
 [5.19.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.19.0
 [5.18.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.1
