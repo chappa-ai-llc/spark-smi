@@ -121,6 +121,61 @@ def has_ca():
     return all(os.path.exists(os.path.join(folder(), n)) for n in ("ca.key", "ca.crt"))
 
 
+def _own_names(pem):
+    """The names in a self-signed certificate that names machines: an agent's
+    own, not a CA. [] for anything else."""
+    try:
+        p = subprocess.run(["openssl", "x509", "-noout", "-subject", "-issuer", "-ext", "subjectAltName"],
+                           input=pem.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return []
+    text = p.stdout.decode("utf-8", "replace")
+    who = dict(re.findall(r"^(subject|issuer)=(.*)$", text, re.M))
+    if p.returncode or not who.get("subject", "").strip() or who["subject"] != who.get("issuer"):
+        return []
+    return re.findall(r"(?:DNS|IP Address):([A-Za-z0-9_.:-]+)", text)
+
+
+def node_certs():
+    """[(name, PEM)] when ca.crt, with no ca.key beside it, holds only
+    agents' own certificates: before --trust, that file was where a viewer
+    kept them (#45). [] when it is a CA, or there is none."""
+    crt = cluster.default_ca_file()
+    if os.path.lexists(os.path.join(folder(), "ca.key")):
+        return []
+    try:
+        with open(crt, encoding="utf-8") as f:
+            pems = _PEM.findall(f.read().replace("\r\n", "\n"))
+    except (OSError, UnicodeDecodeError):
+        return []
+    named = [(_own_names(pem), pem) for pem in pems]
+    return [(n, pem) for names_, pem in named for n in names_] if all(ns for ns, _ in named) else []
+
+
+def move_node_certs():
+    """Keep node_certs() where --trust does, each for its own names only, so
+    ca.crt is free for a CA. Returns a line to print, or None."""
+    found = node_certs()
+    if not found:
+        return None
+    try:
+        entries = cluster.read_trusted()
+    except cluster.TLSError as e:
+        raise CertError(str(e))
+    have = {m for m, _ in entries}
+    for name, pem in found:
+        mark = cluster.trust_mark(name, cluster.DEFAULT_PORT)
+        if mark not in have:
+            have.add(mark)
+            entries.append((mark, pem.strip()))
+    text = "".join((f"# {m}\n" if m else "") + pem + "\n" for m, pem in entries)
+    write_private(cluster.default_trusted_file(), text.encode())
+    crt = cluster.default_ca_file()
+    os.replace(crt, crt + ".old")
+    return (f"{crt} held the certificate of {found[0][0]}, not a CA. --cluster still trusts that node on port "
+            f"{cluster.DEFAULT_PORT}: it is now in {cluster.default_trusted_file()}. The old file is kept as .old.")
+
+
 def ensure_ca():
     """Make the CA unless one is here. True when it was made now. A lone
     ca.crt means the key is on another node: making a second CA would leave
@@ -131,8 +186,9 @@ def ensure_ca():
     for path, other in ((crt, "ca.key"), (key, "ca.crt")):
         # an empty ca.crt (a copy that failed) is nobody's CA
         if os.path.lexists(path) and not (path == crt and os.path.isfile(path) and not os.path.getsize(path)):
-            raise CertError(f"{path} is here without its {other}. If another node made it, "
-                            "add --token-from with that node's name")
+            raise CertError(f"{path} is here without its {other}. If --setup-agent --tls made it on another "
+                            "node, add --token-from with that node's name. If you made it by hand, move it away "
+                            "first")
     _need_memfd()
     new = _new_key()
     cert = _with_conf(CA_CONF, ["-x509", "-sha256", "-days", str(CA_DAYS)], new)

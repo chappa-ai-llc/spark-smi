@@ -20,7 +20,7 @@ from . import topomap
 try:
     from . import VERSION
 except ImportError:
-    VERSION = "5.18.1"
+    VERSION = "5.19.1"
 
 # The header shows the major.minor series ("4.0"). Derived from VERSION rather
 # than written out, because a hardcoded literal here silently drifted a whole
@@ -652,6 +652,12 @@ def fan_text(fans):
     if len(rpm) == 2:
         return f"fans {rpm[0]:.0f} · {rpm[1]:.0f} rpm"
     return f"{len(rpm)} fans {min(rpm):.0f}-{max(rpm):.0f} rpm"
+
+
+def fan_text_short(fans):
+    """The fastest fan alone, where fan_text() does not fit: "fans 1943 rpm"."""
+    rpm = [f["rpm"] for f in fans or [] if isinstance(f.get("rpm"), (int, float))]
+    return f"fan{'s' if len(rpm) > 1 else ''} {max(rpm):.0f} rpm" if rpm else ""
 
 
 def _build_cpu_panel(y, x0, width, cpu_state, tier, show_sparkline, fans=None):
@@ -2414,7 +2420,7 @@ def _cluster_metrics(sample):
             "nic_pf": nic_pf, "cnp_sent_sum": cnp_sent_sum, "cnp_handled_sum": cnp_handled_sum,
             "nic_asic_temp": sample.get("nic_asic_temp"),
             "disks": disks, "worst_disk_pct": worst_disk_pct, "hottest_disk": hottest_disk,
-            "max_temp": max_temp, "power_rails": power_rails,
+            "max_temp": max_temp, "power_rails": power_rails, "fans": sample.get("fans") or [],
         }
     except Exception:
         return None
@@ -2507,16 +2513,26 @@ def _cluster_bar_w(width):
     return 11 if inner < 100 else min(24, 11 + (inner - 100) // 3)
 
 
+FAN_GRAPH_MIN = 24      # graph cells a page 3 row keeps beside the fan speeds
+
+
 def _cluster_layout(width, metrics, name_w):
-    """{"bar": cells, "gcol": column} shared by the CPU, MEMORY and GPU rows
-    so their history graphs start in one column and run to the right edge."""
+    """{"bar": cells, "gcol": column, "fan": wording, "fan_w": cells} shared by
+    the CPU, MEMORY and GPU rows so their history graphs start in one column
+    and run to the right edge. The CPU rows' fan speeds take the longest
+    wording that leaves the graphs FAN_GRAPH_MIN cells; "fan_w" 0 is none."""
     bw = _cluster_bar_w(width)
     strip_w = max((len(term.core_strip((m or {}).get("percpu") or [])) for m in metrics), default=0)
     lead = 2 + name_w + 1 + 2 + bw + 5
-    detail = max(2 + (strip_w + 2 if strip_w else 0) + 10 + 6,   # CPU
-                 2 + 17 + 14,                                   # MEMORY
+    cpu = 2 + (strip_w + 2 if strip_w else 0) + 10 + 6
+    others = max(2 + 17 + 14,                                   # MEMORY
                  2 + 13 + 6 + 7)                                # GPU
-    return {"bar": bw, "gcol": lead + detail + 1}
+    for fan in (fan_text, fan_text_short):
+        fan_w = max((len(fan((m or {}).get("fans"))) for m in metrics), default=0)
+        gcol = lead + max(cpu + (fan_w + 1 if fan_w else 0), others) + 1
+        if fan_w and width - 4 - gcol >= FAN_GRAPH_MIN:
+            return {"bar": bw, "gcol": gcol, "fan": fan, "fan_w": fan_w}
+    return {"bar": bw, "gcol": lead + max(cpu, others) + 1, "fan": fan_text, "fan_w": 0}
 
 
 def _cluster_graph(f, history, lay):
@@ -2576,6 +2592,8 @@ def _build_cluster_cpu_section(y, x0, width, views, metrics, selected_idx, name_
             f.try_add(strip + "  ", 1)
         f.try_add(f"{m['cpu_ghz']:.2f} GHz  ", 3)
         f.try_add(f"{term.fmt_temp(m['cpu_temp']):<5} ", 3)
+        if lay and lay["fan_w"]:
+            f.try_add(f"{lay['fan'](m.get('fans')):<{lay['fan_w']}} ", 3)
         _cluster_graph(f, m["cpu_hist"], lay)
         p.add_row(_finish_row(f, 1))
     return p
