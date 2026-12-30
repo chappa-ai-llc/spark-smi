@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [5.18.1] — 2026-12-30
+
+### Fixed
+
+- **The CPU temperature is the CPU's.** On a DGX Spark it was the network
+  card's, often well below the CPU's; on other machines it could be a
+  drive's. AMD CPUs are now read too. Without a CPU or chip sensor, no
+  temperature is shown. Expect higher readings on a Spark. (#42)
+- **A graphics card is no longer taken for a shared-memory chip** when it has
+  no memory in use or misses a reading. A GB200 shows its own memory. (#43)
+- **GPUs no longer disappear where `nvidia-smi` is slow,** as it can be with
+  many GPUs or without persistence mode. (#43)
+- **Page 4 pairs ports by their real network size,** not only /24. (#43)
+- **Page 4's clean-up ends only its own tests,** no longer every `iperf3` and
+  `ib_write_bw` you run on those nodes. (#43)
+
+**Config changes:** Nothing to do. If a Grafana alert uses
+`cpu_temperature_celsius`, check its threshold.
+
 ## [5.18.0] — 2026-12-30
 
 ### Added
@@ -1052,6 +1071,7 @@ is still there, on page 1.
 
 - Initial public release.
 
+[5.18.1]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.1
 [5.18.0]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.18.0
 [5.17.5]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.5
 [5.17.4]: https://github.com/chappa-ai-llc/spark-smi/releases/tag/v5.17.4
